@@ -1,0 +1,23 @@
+# Build outputs
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+*.user
+*.suo
+*.userprefs
+.vs/
+.vscode/
+.idea/
+
+# Executável publicado (gerado por `dotnet publish`; use GitHub Releases ou publique localmente)
+dist/
+
+# Testes e artefatos locais
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+*.log

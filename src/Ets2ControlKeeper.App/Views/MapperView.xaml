@@ -1,0 +1,268 @@
+<UserControl x:Class="Ets2ControlKeeper.App.Views.MapperView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <UserControl.Resources>
+        <DataTemplate x:Key="MapperProfileTemplate">
+            <Grid ToolTip="{Binding Tooltip}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border Width="30" Height="30" CornerRadius="8" Background="{Binding AvatarBackground}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Initial}" FontWeight="Bold" FontSize="12.5" Foreground="{Binding AvatarForeground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding ControlsStatus}" FontSize="11" Foreground="{Binding ControlsBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="MapperActionTemplate">
+            <Grid ToolTip="{Binding Tooltip}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="{Binding Label}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding BindingLine}" FontSize="11.5" Foreground="{Binding BindingForeground}" Margin="0,2,6,0" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <Border Grid.Column="1" CornerRadius="6" Padding="7,2,7,3" Background="{Binding BadgeBackground}" VerticalAlignment="Center" Margin="4,0,0,0">
+                    <TextBlock Text="{Binding BadgeText}" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding BadgeForeground}"/>
+                </Border>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="MapperPendingTemplate">
+            <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="8,5" Margin="0,0,0,4">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding ChangeText}" FontSize="11" Foreground="{Binding ChangeForeground}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="✕" Style="{StaticResource IconButtonStyle}" Width="24" Height="24" FontSize="10.5"
+                            Margin="6,0,0,0" VerticalAlignment="Center" Tag="{Binding ActionName}" Click="RemovePending_Click"
+                            ToolTip="Remover esta alteração pendente"/>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="0.84*"/>
+            <ColumnDefinition Width="1.22*"/>
+            <ColumnDefinition Width="1.2*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Coluna 0: perfil -->
+        <Border Grid.Column="0" Style="{StaticResource CardStyle}" Margin="0,0,14,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Margin="0,0,0,9">
+                    <TextBlock Text="Perfil para mapear" Style="{StaticResource CardTitleStyle}"/>
+                    <TextBlock x:Name="ProfileHintText" Style="{StaticResource CaptionStyle}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+
+                <Grid Grid.Row="1">
+                    <ListBox x:Name="ProfilesList" Background="Transparent" BorderThickness="0" Padding="0"
+                             ItemContainerStyle="{StaticResource ListCardItemStyle}" ItemTemplate="{StaticResource MapperProfileTemplate}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="ProfilesList_SelectionChanged"/>
+                    <TextBlock x:Name="ProfilesEmptyText" Style="{StaticResource EmptyHintStyle}" Visibility="Collapsed"/>
+                </Grid>
+
+                <Border Grid.Row="2" Background="{StaticResource SurfaceAltBrush}" CornerRadius="8" Padding="10,8" Margin="0,8,0,0">
+                    <StackPanel>
+                        <TextBlock x:Name="MapperGameStateText" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="MapperDevicesText" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </Border>
+
+                <StackPanel Grid.Row="3" Margin="0,10,0,0">
+                    <TextBlock Text="PRESET A PARTIR DESTE PERFIL" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,6"/>
+                    <Button x:Name="UpdatePresetButton" Content="Atualizar preset existente…" Style="{StaticResource SecondaryButtonStyle}"
+                            HorizontalAlignment="Stretch" Click="UpdatePreset_Click"
+                            ToolTip="Substitui o controls.sii de um preset salvo pelo estado atual deste perfil (com os botões já mapeados)."/>
+                    <Button x:Name="SavePresetButton" Content="Salvar como novo preset" Style="{StaticResource SecondaryButtonStyle}"
+                            HorizontalAlignment="Stretch" Margin="0,6,0,0" Click="SavePreset_Click"
+                            ToolTip="Cria um preset novo com o controls.sii atual deste perfil. Alterações pendentes não são incluídas até você aplicar."/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Coluna 1: ações -->
+        <Border Grid.Column="1" Style="{StaticResource CardStyle}" Margin="0,0,14,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                    <TextBlock Text="Ações do volante" Style="{StaticResource CardTitleStyle}"/>
+                    <TextBlock x:Name="ActionsCountText" Style="{StaticResource CaptionStyle}" Margin="0,2,0,0"/>
+                </StackPanel>
+
+                <Grid Grid.Row="1">
+                    <TextBox x:Name="SearchBox" MaxLength="80" TextChanged="SearchBox_TextChanged" Padding="10,7"/>
+                    <TextBlock x:Name="SearchPlaceholder" Text="Buscar ação (ex.: ligar motor, seta, farol)…" IsHitTestVisible="False"
+                               Foreground="{StaticResource TextMutedBrush}" FontSize="13" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                </Grid>
+
+                <ScrollViewer Grid.Row="2" Margin="0,8,0,4" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                    <WrapPanel x:Name="CategoryPanel"/>
+                </ScrollViewer>
+
+                <Grid Grid.Row="3">
+                    <ListBox x:Name="ActionsList" Background="Transparent" BorderThickness="0" Padding="0"
+                             ItemContainerStyle="{StaticResource CompactCardItemStyle}" ItemTemplate="{StaticResource MapperActionTemplate}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling" SelectionChanged="ActionsList_SelectionChanged"/>
+                    <TextBlock x:Name="ActionsEmptyText" Style="{StaticResource EmptyHintStyle}" Visibility="Collapsed"/>
+                </Grid>
+
+                <TextBlock Grid.Row="4" x:Name="ActionsFooterText" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,6,0,0"
+                           Text="Só aparecem ações com binding simples de botões/teclas (linhas mix do controls.sii). Ações com memory(), modifier() ou contas ficam de fora."/>
+            </Grid>
+        </Border>
+
+        <!-- Coluna 2: ação selecionada + alterações pendentes -->
+        <Grid Grid.Column="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Text="Ação selecionada" Style="{StaticResource CardTitleStyle}" Margin="0,0,0,8"/>
+
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                        <Grid>
+                            <TextBlock x:Name="DetailEmptyText" Style="{StaticResource EmptyHintStyle}" Visibility="Collapsed"
+                                       Text="Selecione uma ação na lista para ver e alterar o botão vinculado."/>
+                            <StackPanel x:Name="DetailContent" Visibility="Collapsed" Margin="0,0,6,0">
+                                <TextBlock x:Name="DetailTitle" FontSize="16" FontWeight="Bold" TextWrapping="Wrap"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                    <Border Background="{StaticResource SurfaceHoverBrush}" CornerRadius="5" Padding="6,1.5,6,2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="DetailCategoryText" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    </Border>
+                                    <TextBlock x:Name="DetailNameText" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                </StackPanel>
+                                <TextBlock x:Name="DetailHintText" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+
+                                <TextBlock Text="BOTÃO / POV ATUAL" Style="{StaticResource SectionLabelStyle}" Margin="0,12,0,5"/>
+                                <WrapPanel x:Name="DetailTokensPanel"/>
+                                <TextBlock x:Name="DetailNoTokenText" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"/>
+
+                                <Border x:Name="DetailPendingBox" Background="{StaticResource AccentSoftBrush}" BorderBrush="{StaticResource AccentBorderBrush}"
+                                        BorderThickness="1" CornerRadius="7" Padding="9,7" Margin="0,6,0,0" Visibility="Collapsed">
+                                    <StackPanel>
+                                        <TextBlock Text="ALTERAÇÃO PENDENTE (AINDA NÃO GRAVADA)" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource AccentBrush}"/>
+                                        <TextBlock x:Name="DetailPendingText" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Text="EXPRESSÃO NO CONTROLS.SII" Style="{StaticResource SectionLabelStyle}" Margin="0,12,0,5"/>
+                                <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="7" Padding="9,7">
+                                    <TextBlock x:Name="DetailExpressionText" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="17"/>
+                                </Border>
+                                <TextBlock x:Name="DetailExpressionNote" Style="{StaticResource CaptionStyle}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+
+                                <StackPanel x:Name="ConflictSection" Visibility="Collapsed" Margin="0,12,0,0">
+                                    <TextBlock Text="BOTÃO EM USO POR OUTRA AÇÃO" Style="{StaticResource SectionLabelStyle}" Foreground="{StaticResource WarningBrush}"/>
+                                    <StackPanel x:Name="ConflictList" Margin="0,6,0,0"/>
+                                </StackPanel>
+
+                                <Border x:Name="CaptureFeedbackBox" Background="{StaticResource WarningSoftBrush}" BorderBrush="{StaticResource WarningBorderBrush}"
+                                        BorderThickness="1" CornerRadius="7" Padding="9,7" Margin="0,10,0,0" Visibility="Collapsed">
+                                    <TextBlock x:Name="CaptureFeedbackText" FontSize="12" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" LineHeight="17"/>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </ScrollViewer>
+
+                    <StackPanel Grid.Row="2" Margin="0,10,0,0">
+                        <TextBlock x:Name="CaptureStatusText" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,7" MinHeight="32"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="CaptureButton" Content="Capturar botão ou POV" Style="{StaticResource PrimaryButtonStyle}" Click="Capture_Click"/>
+                            <Button x:Name="ClearButton" Grid.Column="1" Content="Limpar botão" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="Clear_Click"/>
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="14,12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Alterações pendentes" FontSize="13.5" FontWeight="SemiBold"/>
+                        <TextBlock Grid.Column="1" x:Name="PendingCountText" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <StackPanel Grid.Row="1" Margin="0,7,0,0">
+                        <Border x:Name="StaleBanner" Background="{StaticResource WarningSoftBrush}" BorderBrush="{StaticResource WarningBorderBrush}"
+                                BorderThickness="1" CornerRadius="7" Padding="9,7" Margin="0,0,0,6" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="StaleBannerText" FontSize="12" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" LineHeight="17"/>
+                                <Button x:Name="ReloadStaleButton" Content="Recarregar perfil" Style="{StaticResource SmallButtonStyle}"
+                                        HorizontalAlignment="Left" Margin="0,6,0,0" Click="ReloadStale_Click"/>
+                            </StackPanel>
+                        </Border>
+                        <ScrollViewer x:Name="PendingScroll" MaxHeight="84" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                            <ItemsControl x:Name="PendingList" ItemTemplate="{StaticResource MapperPendingTemplate}"/>
+                        </ScrollViewer>
+                        <TextBlock x:Name="PendingEmptyText" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                   Text="Nenhuma alteração pendente. Selecione uma ação, clique em Capturar e pressione o botão/POV desejado."/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="2" Margin="0,10,0,0">
+                        <TextBlock x:Name="ApplyHintText" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,0,0,7"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="ApplyButton" Content="Aplicar mudanças" Style="{StaticResource PrimaryButtonStyle}" Click="Apply_Click"/>
+                            <Button x:Name="DiscardButton" Grid.Column="1" Content="Descartar" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="Discard_Click"/>
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>
