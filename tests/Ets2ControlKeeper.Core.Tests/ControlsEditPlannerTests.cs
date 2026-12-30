@@ -42,7 +42,8 @@ public class ControlsEditPlannerTests
             IReadOnlyList<BindingEdit> edits,
             IReadOnlyList<InputDeviceInfo>? devices = null,
             string? expectedHash = null,
-            string? deviceScanError = null)
+            string? deviceScanError = null,
+            IReadOnlyList<AxisEdit>? axisEdits = null)
         {
             ProfileControlsLoad load = Planner.LoadProfile(target);
             return Planner.BuildPlan(
@@ -51,7 +52,8 @@ public class ControlsEditPlannerTests
                 edits,
                 devices ?? DeviceFixtures.Both(),
                 Probe.IsRunning(),
-                deviceScanError);
+                deviceScanError,
+                axisEdits);
         }
 
         public void Dispose()
@@ -82,7 +84,7 @@ public class ControlsEditPlannerTests
         Assert.Empty(change.OldTokens);
         Assert.Equal(PhysicalToken.Button("joy2", 10), change.NewToken);
         Assert.Contains("joy2.b10", change.Summary);
-        Assert.Equal("1 binding alterado no controls.sii (v32)", plan.Summary);
+        Assert.Equal("1 vínculo alterado no controls.sii (v32)", plan.Summary);
 
         ControlsDocument before = ControlsParser.Parse(TextFile.ReadText(Path.Combine(profile.DirectoryPath, "controls.sii")));
         ControlsDocument after = ControlsParser.Parse(plan.NewControlsText);
@@ -154,7 +156,7 @@ public class ControlsEditPlannerTests
 
         ControlsEditPlan noEdits = ctx.Plan(profile, []);
         Assert.False(noEdits.HasChanges);
-        Assert.Equal("0 bindings alterados no controls.sii (v32)", noEdits.Summary);
+        Assert.Equal("0 vínculos alterados no controls.sii (v32)", noEdits.Summary);
     }
 
     [Fact]
@@ -196,7 +198,7 @@ public class ControlsEditPlannerTests
         Assert.Equal(RemapStatus.Updated, moved.Devices.Single(d => d.Slot == "joy2").Status);
         Assert.Equal(RemapStatus.Updated, moved.Devices.Single(d => d.Slot == "joy").Status);
         Assert.Equal(2, moved.UpdatedGuids.Count());
-        Assert.Equal("1 binding alterado no controls.sii (v32), 2 GUIDs de dispositivo atualizados", moved.Summary);
+        Assert.Equal("1 vínculo alterado no controls.sii (v32), 2 GUIDs de dispositivo atualizados", moved.Summary);
         ControlsDocument updated = ControlsParser.Parse(moved.NewControlsText);
         Assert.Equal(DeviceFixtures.WheelMovedInstance, updated.Devices.Single(d => d.Slot == "joy2").InstanceGuid);
         Assert.Equal(DeviceFixtures.PedalsMovedInstance, updated.Devices.Single(d => d.Slot == "joy").InstanceGuid);
@@ -256,7 +258,7 @@ public class ControlsEditPlannerTests
         Assert.True(plan.HasChanges);
         Assert.Equal(0, plan.ChangedBindingsCount);
         Assert.Single(plan.UpdatedGuids);
-        Assert.Equal("0 bindings alterados no controls.sii (v32), 1 GUID de dispositivo atualizado", plan.Summary);
+        Assert.Equal("0 vínculos alterados no controls.sii (v32), 1 GUID de dispositivo atualizado", plan.Summary);
         ControlsDocument after = ControlsParser.Parse(plan.NewControlsText);
         Assert.Equal(DeviceFixtures.WheelMovedInstance, after.Devices.Single(d => d.Slot == "joy2").InstanceGuid);
     }
@@ -351,5 +353,159 @@ public class ControlsEditPlannerTests
 
         Assert.True(plan.GameRunningAtPreview);
         Assert.True(plan.HasChanges);
+    }
+
+    [Fact]
+    public void AxisEdit_ChangesOnlyInputLine_AndPreservesMixExpressionsAndConstants()
+    {
+        using var ctx = new Context();
+        ctx.Fake.AddSteamProfile(MathuesHex, withControls: true);
+        Ets2Profile profile = ctx.Profile(MathuesHex);
+        ControlsDocument before = ControlsParser.Parse(TextFile.ReadText(Path.Combine(profile.DirectoryPath, "controls.sii")));
+
+        ControlsEditPlan plan = ctx.Plan(
+            profile,
+            [],
+            axisEdits: [new AxisEdit("j_brake", PhysicalToken.Axis("joy2", "rz"))]);
+
+        Assert.True(plan.HasChanges);
+        Assert.Equal("1 vínculo alterado no controls.sii (v32)", plan.Summary);
+        Assert.Equal(1, plan.ChangedBindingsCount);
+        Assert.Empty(plan.ChangedBindings);
+        Assert.Empty(plan.Changes);
+        AxisChange change = Assert.Single(plan.ChangedAxisBindings);
+        Assert.Equal("j_brake", change.InputName);
+        Assert.Equal("Freio", change.Label);
+        Assert.Equal("joy.z", change.OldExpression);
+        Assert.Equal("joy2.rz", change.NewExpression);
+        Assert.Equal(PhysicalToken.Axis("joy", "z"), change.OldToken);
+        Assert.Equal(PhysicalToken.Axis("joy2", "rz"), change.NewToken);
+        Assert.Equal("trocar Eixo Z (joy.z) por Eixo RZ (joy2.rz)", change.Summary);
+        Assert.Empty(plan.Warnings);
+
+        ControlsDocument after = ControlsParser.Parse(plan.NewControlsText);
+        Assert.Equal(before.Version, after.Version);
+        Assert.Equal(before.Lines.Count, after.Lines.Count);
+        var changedKeys = before.Lines
+            .Where(l => !string.Equals(l.Content, after.ByKey[l.LogicalKey].Content, StringComparison.Ordinal))
+            .Select(l => l.LogicalKey)
+            .ToList();
+        Assert.Equal(["input:j_brake"], changedKeys);
+        Assert.Equal("joy2.rz", after.Find("input", "j_brake")!.Expression);
+        Assert.Equal("joy2.x", after.Find("input", "j_steer")!.Expression);
+        Assert.Equal(before.Find("mix", "abackward")!.Content, after.Find("mix", "abackward")!.Content);
+        Assert.Equal(before.Find("mix", "steering")!.Content, after.Find("mix", "steering")!.Content);
+        Assert.Equal(before.Find("constant", "c_jibrake")!.Content, after.Find("constant", "c_jibrake")!.Content);
+    }
+
+    [Fact]
+    public void AxisEdit_ClearNoOpAndEmptyInputs_BehaveCorrectly()
+    {
+        using var ctx = new Context();
+        ctx.Fake.AddSteamProfile(MathuesHex, withControls: true);
+        Ets2Profile profile = ctx.Profile(MathuesHex);
+
+        ControlsEditPlan clear = ctx.Plan(profile, [], axisEdits: [new AxisEdit("j_clutch", null)]);
+        AxisChange cleared = Assert.Single(clear.ChangedAxisBindings);
+        Assert.Equal(string.Empty, cleared.NewExpression);
+        Assert.Null(cleared.NewToken);
+        Assert.Contains("remover Eixo X (joy.x)", cleared.Summary);
+        ControlsDocument afterClear = ControlsParser.Parse(clear.NewControlsText);
+        Assert.Equal(string.Empty, afterClear.Find("input", "j_clutch")!.Expression);
+
+        ControlsEditPlan same = ctx.Plan(profile, [], axisEdits: [new AxisEdit("j_clutch", PhysicalToken.Axis("joy", "x"))]);
+        Assert.False(same.HasChanges);
+        AxisChange unchanged = Assert.Single(same.AxisChanges);
+        Assert.False(unchanged.Changed);
+        Assert.Equal("sem alteração", unchanged.Summary);
+
+        // j_look_ud existe vazio no perfil real: limpar não muda nada e atribuir um eixo é permitido pelo planejador.
+        ControlsEditPlan clearEmpty = ctx.Plan(profile, [], axisEdits: [new AxisEdit("j_look_ud", null)]);
+        Assert.False(clearEmpty.HasChanges);
+        ControlsEditPlan fillEmpty = ctx.Plan(profile, [], axisEdits: [new AxisEdit("j_look_ud", PhysicalToken.Axis("joy2", "ry"))]);
+        AxisChange added = Assert.Single(fillEmpty.ChangedAxisBindings);
+        Assert.Equal("joy2.ry", added.NewExpression);
+        Assert.Null(added.OldToken);
+        Assert.Contains("adicionar Eixo RY (joy2.ry)", added.Summary);
+    }
+
+    [Fact]
+    public void AxisEdit_MixedWithButtonEdit_CountsBothAndKeepsStructure()
+    {
+        using var ctx = new Context();
+        ctx.Fake.AddSteamProfile(MathuesHex, withControls: true);
+        Ets2Profile profile = ctx.Profile(MathuesHex);
+
+        ControlsEditPlan plan = ctx.Plan(
+            profile,
+            [new BindingEdit("engine", PhysicalToken.Button("joy2", 10))],
+            axisEdits: [new AxisEdit("j_steer", PhysicalToken.Axis("joy2", "rx"))]);
+
+        Assert.Equal(2, plan.ChangedBindingsCount);
+        Assert.Equal("2 vínculos alterados no controls.sii (v32)", plan.Summary);
+        Assert.Single(plan.ChangedBindings);
+        Assert.Single(plan.ChangedAxisBindings);
+        ControlsDocument after = ControlsParser.Parse(plan.NewControlsText);
+        Assert.Equal("joy2.b10?0 | keyboard.e?0 | semantical.engine?0", after.Find("mix", "engine")!.Expression);
+        Assert.Equal("joy2.rx", after.Find("input", "j_steer")!.Expression);
+        Assert.Equal("joy.y", after.Find("input", "j_throttle")!.Expression);
+    }
+
+    [Fact]
+    public void AxisEdit_DuplicateAxis_ProducesWarning()
+    {
+        using var ctx = new Context();
+        ctx.Fake.AddSteamProfile(MathuesHex, withControls: true);
+        Ets2Profile profile = ctx.Profile(MathuesHex);
+
+        ControlsEditPlan plan = ctx.Plan(
+            profile,
+            [],
+            axisEdits: [new AxisEdit("j_throttle", PhysicalToken.Axis("joy", "x"))]);
+
+        string warning = Assert.Single(plan.Warnings);
+        Assert.Contains("joy.x", warning);
+        Assert.Contains("Acelerador (j_throttle)", warning);
+        Assert.Contains("Embreagem (j_clutch)", warning);
+
+        // Atribuir o mesmo eixo novo a duas funções também gera um único aviso com as duas.
+        ControlsEditPlan both = ctx.Plan(
+            profile,
+            [],
+            axisEdits: [new AxisEdit("j_throttle", PhysicalToken.Axis("joy2", "sl1")), new AxisEdit("j_brake", PhysicalToken.Axis("joy2", "sl1"))]);
+        string bothWarning = Assert.Single(both.Warnings);
+        Assert.Contains("joy2.sl1", bothWarning);
+        Assert.Contains("Acelerador (j_throttle)", bothWarning);
+        Assert.Contains("Freio (j_brake)", bothWarning);
+    }
+
+    [Fact]
+    public void AxisEdit_UnknownCompositeDuplicateOrWrongToken_ThrowsMappingValidation()
+    {
+        using var ctx = new Context();
+        string dir = ctx.Fake.AddSteamProfile(MathuesHex, withControls: true);
+        Ets2Profile profile = ctx.Profile(MathuesHex);
+
+        Assert.Throws<MappingValidationException>(() =>
+            ctx.Plan(profile, [], axisEdits: [new AxisEdit("j_inexistente", PhysicalToken.Axis("joy2", "rz"))]));
+        Assert.Throws<MappingValidationException>(() =>
+            ctx.Plan(profile, [], axisEdits: [new AxisEdit(" ", PhysicalToken.Axis("joy2", "rz"))]));
+        Assert.Throws<MappingValidationException>(() =>
+            ctx.Plan(profile, [], axisEdits: [new AxisEdit("j_brake", PhysicalToken.Axis("joy2", "rz")), new AxisEdit("j_brake", null)]));
+
+        MappingValidationException wrongToken = Assert.Throws<MappingValidationException>(() =>
+            ctx.Plan(profile, [], axisEdits: [new AxisEdit("j_brake", PhysicalToken.Button("joy2", 1))]));
+        Assert.Contains("eixos analógicos", wrongToken.Message);
+
+        MappingValidationException wrongForMix = Assert.Throws<MappingValidationException>(() =>
+            ctx.Plan(profile, [new BindingEdit("engine", PhysicalToken.Axis("joy2", "rz"))]));
+        Assert.Contains("botões e POVs", wrongForMix.Message);
+
+        string controlsPath = Path.Combine(dir, "controls.sii");
+        string text = TextFile.ReadText(controlsPath).Replace("input j_brake `joy.z`", "input j_brake `joy.z | joy.x`");
+        File.WriteAllText(controlsPath, text);
+        MappingValidationException composite = Assert.Throws<MappingValidationException>(() =>
+            ctx.Plan(profile, [], axisEdits: [new AxisEdit("j_brake", PhysicalToken.Axis("joy2", "rz"))]));
+        Assert.Contains("composta", composite.Message);
     }
 }

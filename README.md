@@ -4,7 +4,8 @@ Programa Windows para **não ter que reconfigurar os controles do Euro Truck Sim
 Salve os controles de um perfil que já funciona (ex.: volante PXN V10 + pedais + câmbio) como um *preset* e aplique esse preset em qualquer perfil novo, com atualização automática dos GUIDs dos dispositivos, backup antes de alterar e restauração pela interface.
 
 > **Fase 1:** presets, backup, aplicação com remapeamento de GUID, detecção de jogo aberto e restauração pela interface.  
-> **Fase 2:** mapeador interativo genérico para qualquer volante DirectInput (captura de botões/POV ao vivo, catálogo de ações em pt-BR), na aba **Mapeador**.
+> **Fase 2:** mapeador interativo genérico para qualquer volante DirectInput (captura de botões/POV ao vivo, catálogo de ações em pt-BR), na aba **Mapeador**.  
+> **Fase 3:** captura de eixos analógicos (volante, acelerador, freio e embreagem) e lista **Principais** com as 24 funções mais usadas, na aba **Mapeador**.
 
 ## Como usar
 
@@ -19,23 +20,29 @@ Salve os controles de um perfil que já funciona (ex.: volante PXN V10 + pedais 
 5. Abra o ETS2 no perfil novo. Em **Opções → Controles** os controles já devem estar configurados.
 6. Se algo der errado, vá na aba **Backups**, selecione o backup e clique em **Restaurar este backup**.
 
-## Mapeador de botões e POV (aba Mapeador)
+## Mapeador de botões, POV e eixos (aba Mapeador)
 
-A aba **Mapeador** serve para completar os botões/POVs do volante que ainda não estão ligados a nenhuma ação (ex.: ligar o motor), sem precisar abrir o jogo.
+A aba **Mapeador** serve para completar os controles do volante que ainda não estão ligados a nenhuma ação — botões/POVs (ex.: ligar o motor) e eixos analógicos (volante, acelerador, freio e embreagem) — sem precisar abrir o jogo para isso.
 
 1. Escolha o **perfil para mapear** na lista da esquerda (o perfil com `controls.sii` válido é sugerido automaticamente). O texto mostra qual perfil está sendo editado — as alterações vão para o `controls.sii` **desse** perfil.
-2. Filtre as ações pela **busca** (ex.: `motor`, `ignição`, `seta`, `farol`, `marcha`) e/ou pelos **chips de categoria** (Motor e ignição, Câmbio, Freios e auxiliares, Luzes e sinalização, etc.). O contador no topo mostra quantas ações ainda estão sem botão/POV físico.
-3. Selecione a ação. O painel da direita mostra o botão/POV atual, a expressão do `controls.sii` e se a ação é editável.
-4. Clique em **Capturar botão ou POV** e pressione o botão (ou mova o POV) no volante. O programa monitora todos os dispositivos DirectInput conectados com botões/POV. O botão/POV detectado vira uma **alteração pendente** (nada é gravado ainda).
-   - Para remover o vínculo físico de uma ação, use **Limpar botão**.
-   - Se o botão já estiver em uso por outra ação, o conflito aparece em **Botão em uso por outra ação**, com um atalho **Limpar botão** para liberar o botão na outra ação.
-5. Repita para outras ações. As pendências aparecem em **Alterações pendentes**; cada uma pode ser removida individualmente (✕) ou todas com **Descartar**.
-6. Clique em **Aplicar mudanças**. A **prévia do mapeamento** mostra o antes/depois de cada linha `mix` e os dispositivos; confirme em **Aplicar mudanças**. O backup automático do `controls.sii` é criado antes de gravar.
-7. Para levar os botões novos aos perfis futuros, use **Atualizar preset existente…** (substitui o `controls.sii` do preset pelo estado atual do perfil) ou **Salvar como novo preset**.
+2. O chip **Principais** já vem selecionado e mostra as **24 funções mais usadas**: os 4 eixos (Volante, Acelerador, Freio, Embreagem) e 20 ações de botão (Ligar/desligar motor, Freio de estacionamento, Freio motor, Subir/Reduzir marcha, Alternar faixa do câmbio (range), Setas, Pisca-alerta, Faróis, Farol alto, Lampejar farol, Buzina, Limpadores, Piloto automático, Alternar câmera, Olhar para a esquerda/direita, Mostrar espelhos, Abrir/fechar mapa). O contador **“Principais: x de 24 mapeados”** mostra o progresso; o restante continua nas categorias (Todas, Volante e pedais, Motor e ignição, Câmbio, etc.).
+3. Filtre pela **busca** (ex.: `motor`, `seta`, `freio`, `eixo`) e/ou pelos **chips de categoria**. O contador no topo mostra quantas ações e eixos ainda estão sem vínculo físico.
+4. Selecione a linha. O painel da direita mostra o vínculo atual (botão/POV ou eixo), a expressão do `controls.sii` e se é editável.
+5. Clique em **Capturar botão ou POV** (ações) ou **Capturar eixo** (Volante, Acelerador, Freio, Embreagem):
+   - **Botões/POV:** pressione o botão ou mova o POV no volante. O programa monitora os dispositivos DirectInput conectados com botões/POV.
+   - **Eixos:** mova o volante ou pressione o acelerador, o freio ou a embreagem. O programa detecta qual eixo de qual dispositivo se moveu em relação à posição de repouso (o eixo é lido ao iniciar a captura) e mostra o nome do eixo e do dispositivo.
+   - O que for detectado vira uma **alteração pendente** (nada é gravado ainda). Sinais do tipo errado — botão/POV numa linha de eixo, ou eixo numa ação — são ignorados com aviso.
+   - Para remover o vínculo físico, use **Limpar botão** ou **Limpar eixo**.
+   - Se o controle já estiver em uso por outra função, o conflito aparece em **Botão em uso por outra ação** ou **Eixo em uso por outra função**, com um atalho **Limpar botão** / **Limpar eixo** para liberar o controle na outra função.
+6. Repita para outras funções. As pendências aparecem em **Alterações pendentes**; cada uma pode ser removida individualmente (✕) ou todas com **Descartar**.
+7. Clique em **Aplicar mudanças**. A **prévia do mapeamento** mostra o antes/depois de cada linha `mix` e `input` alterada e os dispositivos; confirme em **Aplicar mudanças**. O backup automático do `controls.sii` é criado antes de gravar.
+8. Para levar os vínculos novos aos perfis futuros, use **Atualizar preset existente…** (substitui o `controls.sii` do preset pelo estado atual do perfil) ou **Salvar como novo preset**.
 
 ### O que o mapeador altera (e o que não altera)
 
-- Somente o **termo físico de joystick** das linhas `mix` afetadas (ex.: `joy2.b17?0`, `joy2.pov1_left?0`). Teclado, mouse, interface, termos `semantical.*`, `memory()`, `modifier()` e o restante do arquivo ficam intactos.
+- **Ações (botões/POV):** somente o **termo físico de joystick** das linhas `mix` afetadas (ex.: `joy2.b17?0`, `joy2.pov1_left?0`). Teclado, mouse, interface, termos `semantical.*`, `memory()`, `modifier()` e o restante do arquivo ficam intactos.
+- **Eixos:** somente o token de eixo da linha `input <nome> \`<slot>.<eixo>\`` de quatro funções: `j_steer` (Volante), `j_throttle` (Acelerador), `j_brake` (Freio) e `j_clutch` (Embreagem). As linhas complexas `mix steering`, `aforward`, `abackward` e `clutch`, as constantes de inversão e as zonas mortas **não** são reescritas. Os eixos DirectInput aceitos são X, Y, Z, Rx, Ry, Rz e os dois sliders (`x`, `y`, `z`, `rx`, `ry`, `rz`, `sl1`, `sl2`). Linhas `input` com expressão composta não são editáveis.
+- Eixos de câmera (`j_look_ud`, `j_look_lr`) ficam de fora do mapeador; ajuste-os no jogo se precisar.
 - Botões usam a numeração do DirectInput (botão 1 = `b1`). POVs cardinais usam `pov<N>_<up|down|left|right>` (ex.: `joy2.pov1_left?0`); POVs na diagonal são ignorados com aviso, porque o ETS2 só tem tokens cardinais.
 - Ações com expressões compostas (com `memory(`, `modifier(`, contas ou namespaces desconhecidos) aparecem como **não editáveis** e não são tocadas.
 - O mapeador não aplica mudanças com o jogo aberto (o botão de aplicar fica bloqueado); a captura pode continuar, mas nada é gravado até o jogo fechar.
@@ -97,14 +104,15 @@ src/
     Presets/ Backups/       armazenamento em %LocalAppData%
     Services/               PresetService, ApplyPlanner, ApplyService
     Mapping/                tokens físicos, expressões, catálogo pt-BR, planejador/executor de edição,
-                            resolução de captura (GUID/slot) e conflitos de botão
+                            edição de eixos (linhas input), detecção de movimento de eixo,
+                            resolução de captura (GUID/slot) e conflitos de botão/eixo
   Ets2ControlKeeper.App/    aplicativo WPF (net10.0-windows) + Vortice.DirectInput
     Services/               captura DirectInput ao vivo (DirectInputCaptureSession), sondagem de dispositivos
     Views/                  MapperView (aba Mapeador) e modais (prévia, prévia do mapeamento, salvar/atualizar preset, diálogos)
     MainWindow.*            janela principal com as abas Controles, Mapeador e Backups
     Presentation/ Themes/   modelos de linha e estilos escuros
 tests/
-  Ets2ControlKeeper.Core.Tests/   testes xUnit (148 testes) com fixtures reais
+  Ets2ControlKeeper.Core.Tests/   testes xUnit (189 testes) com fixtures reais
 dist/win-x64/               executável publicado self-contained
 ```
 
@@ -127,7 +135,9 @@ Os testes usam somente pastas temporárias; nenhum teste altera o perfil real do
 - O `profile.sii` do ETS2 é binário/criptografado; o nome legível do perfil vem da decodificação hexadecimal do nome da pasta (ex.: `44726167686F756C` → `Draghoul`).
 - O preset salva o `controls.sii` como está no perfil de origem; binds de botões do volante que ainda não foram mapeados no jogo continuam conforme estavam (não são inventados) até serem mapeados na aba **Mapeador**.
 - A sobreposição por chave em versões diferentes depende de os nomes lógicos (`tipo:nome`, ex.: `mix gear2`) serem os mesmos entre as versões; chaves ausentes no destino são ignoradas e reportadas na prévia.
-- O mapeador só edita ações do catálogo com binding simples de botão/tecla em linhas `mix`; ações com `memory()`, `modifier()`, contas ou namespaces desconhecidos (ex.: direção, acelerador, embreagem, câmeras compostas, `ui_joy.*`) ficam de fora.
+- O mapeador só edita ações do catálogo com binding simples de botão/tecla em linhas `mix` e as quatro linhas `input` de eixo (`j_steer`, `j_throttle`, `j_brake`, `j_clutch`); ações com `memory()`, `modifier()`, contas ou namespaces desconhecidos (ex.: câmeras compostas, `ui_joy.*`) ficam de fora.
+- O mapeador não tem botão de **inverter** eixo nem tela de **calibração** (ângulo de direção, zonas mortas, intensidade de freio); para isso, use o assistente de controles do próprio ETS2. A inversão existente no `controls.sii` é preservada.
+- Só os quatro eixos principais são capturáveis; eixos de câmera (`j_look_ud`, `j_look_lr`) não aparecem no mapeador.
 - POVs na diagonal não têm token no ETS2 e são ignorados durante a captura (com aviso). O POV é gravado como `pov<N>_<direção>?0` (ex.: `joy2.pov1_left?0`), o mesmo formato usado pelo jogo.
 - A captura DirectInput só vê os dispositivos conectados no momento em que é iniciada; se conectar o volante depois, cancele a captura e inicie de novo.
 - Se o volante for reconectado em outra porta USB, o slot do dispositivo é resolvido pelo GUID de produto (mesma lógica da aplicação de preset); dispositivos ausentes ou ambíguos não podem ser capturados.

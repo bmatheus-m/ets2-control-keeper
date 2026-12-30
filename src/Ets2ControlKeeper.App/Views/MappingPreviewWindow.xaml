@@ -97,14 +97,14 @@
                             <TextBlock Text="O QUE SERÁ GRAVADO" Style="{StaticResource SectionLabelStyle}" Foreground="{StaticResource AccentBrush}"/>
                             <TextBlock x:Name="SummaryText" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0"/>
                             <TextBlock FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0" LineHeight="18"
-                                       Text="Somente os termos de botão/POV do joystick nas linhas mix alteradas são modificados. Teclado, mouse, interface, termos semânticos, versão e quantidade de linhas do controls.sii ficam intactos. Dispositivos que mudaram de porta USB têm o GUID de instância atualizado."/>
+                                       Text="Somente os termos de botão/POV do joystick nas linhas mix alteradas e o eixo das linhas input alteradas são modificados. Teclado, mouse, interface, termos semânticos, expressões mix, constantes, versão e quantidade de linhas do controls.sii ficam intactos. Dispositivos que mudaram de porta USB têm o GUID de instância atualizado."/>
                         </StackPanel>
                     </Border>
 
-                    <TextBlock Text="BINDINGS ALTERADOS" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,6"/>
+                    <TextBlock Text="VÍNCULOS ALTERADOS" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,6"/>
                     <ItemsControl x:Name="BindingsItems" ItemTemplate="{StaticResource BindingRowTemplate}"/>
                     <TextBlock x:Name="BindingsEmptyText" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Visibility="Collapsed"
-                               Text="Nenhum binding será alterado; apenas os GUIDs de dispositivo marcados abaixo serão atualizados."/>
+                               Text="Nenhum vínculo será alterado; apenas os GUIDs de dispositivo marcados abaixo serão atualizados."/>
 
                     <TextBlock Text="DISPOSITIVOS" Style="{StaticResource SectionLabelStyle}" Margin="0,12,0,6"/>
                     <ItemsControl x:Name="RemapItems" ItemTemplate="{StaticResource RemapRowTemplate}"/>

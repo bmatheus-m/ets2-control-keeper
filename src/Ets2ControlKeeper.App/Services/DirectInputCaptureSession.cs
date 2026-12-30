@@ -11,20 +11,25 @@ public enum CaptureSignalKind
 
     /// <summary>POV inclinado na diagonal: o ETS2 não tem token cardinal para isso, então a captura continua aguardando.</summary>
     DiagonalPov,
+
+    /// <summary>Eixo analógico que se afastou da posição de repouso além do limite; AxisCode traz o código do ETS2 (x, y, z, rx, ry, rz, sl1, sl2).</summary>
+    Axis,
 }
 
-/// <summary>Pressão nova (borda de subida) de um botão ou movimento novo de um POV em um dispositivo DirectInput.</summary>
+/// <summary>Pressão nova (borda de subida) de um botão, movimento novo de um POV ou movimento de um eixo analógico.</summary>
 public sealed record CaptureSignal(
     InputDeviceInfo Device,
     CaptureSignalKind Kind,
     int Number,
     string? Direction,
-    int RawValue);
+    int RawValue,
+    string? AxisCode = null);
 
 /// <summary>
 /// Sessão de captura ao vivo via DirectInput 8: adquire todos os controles de jogo conectados que tenham
-/// botões ou POVs e, a cada <see cref="Poll"/>, devolve apenas os eventos novos (botão que acabou de ser
-/// pressionado ou POV que acabou de sair do centro). Deve ser usada na thread de UI: o timer fica no chamador.
+/// botões, POVs ou eixos e, a cada <see cref="Poll"/>, devolve apenas os eventos novos (botão que acabou de ser
+/// pressionado, POV que acabou de sair do centro ou eixo que se afastou do repouso além do limite).
+/// Deve ser usada na thread de UI: o timer fica no chamador.
 /// </summary>
 public sealed class DirectInputCaptureSession : IDisposable
 {
@@ -67,9 +72,10 @@ public sealed class DirectInputCaptureSession : IDisposable
                     var capabilities = device.Capabilities;
                     int buttonCount = Math.Clamp(capabilities.ButtonCount, 0, 128);
                     int povCount = Math.Clamp(capabilities.PovCount, 0, 4);
-                    if (buttonCount == 0 && povCount == 0)
+                    int axisCount = Math.Clamp((int)capabilities.AxeCount, 0, AxisCodes.Count);
+                    if (buttonCount == 0 && povCount == 0 && axisCount == 0)
                     {
-                        // Pedais e eixos analógicos não têm botões/POV para capturar.
+                        // Sem botões, POV nem eixos: não há nada para capturar.
                         device.Dispose();
                         continue;
                     }
@@ -153,13 +159,14 @@ public sealed class DirectInputCaptureSession : IDisposable
                 JoystickState state = captured.Device.GetCurrentJoystickState();
                 bool[] buttons = state.Buttons ?? Array.Empty<bool>();
                 int[] povs = state.PointOfViewControllers ?? Array.Empty<int>();
+                int[] axes = ReadAxes(state);
 
                 int buttonLimit = Math.Min(captured.ButtonCount, buttons.Length);
                 int povLimit = Math.Min(captured.PovCount, povs.Length);
 
                 if (!captured.HasBaseline)
                 {
-                    captured.SetBaseline(buttons, buttonLimit, povs, povLimit);
+                    captured.SetBaseline(buttons, buttonLimit, povs, povLimit, axes);
                     continue;
                 }
 
@@ -200,6 +207,21 @@ public sealed class DirectInputCaptureSession : IDisposable
                 }
 
                 captured.Commit(buttons, buttonLimit, povs, povLimit);
+
+                // Eixos: compara com o repouso (referência só avança quando o eixo dispara, para pegar movimentos lentos).
+                AxisMovement? movement = AxisMotionDetector.Detect(captured.BaselineAxes, axes);
+                if (movement is not null)
+                {
+                    (signals ??= new List<CaptureSignal>()).Add(
+                        new CaptureSignal(
+                            captured.Info,
+                            CaptureSignalKind.Axis,
+                            movement.Index + 1,
+                            null,
+                            axes[movement.Index],
+                            movement.Code));
+                    captured.BaselineAxes[movement.Index] = axes[movement.Index];
+                }
             }
             catch
             {
@@ -245,6 +267,29 @@ public sealed class DirectInputCaptureSession : IDisposable
         _directInput?.Dispose();
     }
 
+    private static int[] ReadAxes(JoystickState state)
+    {
+        int[] axes = new int[AxisCodes.Count];
+        axes[0] = state.X;
+        axes[1] = state.Y;
+        axes[2] = state.Z;
+        axes[3] = state.RotationX;
+        axes[4] = state.RotationY;
+        axes[5] = state.RotationZ;
+        int[]? sliders = state.Sliders;
+        if (sliders is { Length: > 0 })
+        {
+            axes[6] = sliders[0];
+        }
+
+        if (sliders is { Length: > 1 })
+        {
+            axes[7] = sliders[1];
+        }
+
+        return axes;
+    }
+
     private sealed class CapturedDevice
     {
         public CapturedDevice(InputDeviceInfo info, IDirectInputDevice8 device, int buttonCount, int povCount)
@@ -273,9 +318,11 @@ public sealed class DirectInputCaptureSession : IDisposable
 
         public int[] LastPovs { get; }
 
+        public int[] BaselineAxes { get; } = new int[AxisCodes.Count];
+
         public bool HasBaseline { get; private set; }
 
-        public void SetBaseline(bool[] buttons, int buttonLimit, int[] povs, int povLimit)
+        public void SetBaseline(bool[] buttons, int buttonLimit, int[] povs, int povLimit, int[] axes)
         {
             Array.Clear(LastButtons);
             for (int i = 0; i < buttonLimit; i++)
@@ -292,6 +339,8 @@ public sealed class DirectInputCaptureSession : IDisposable
             {
                 LastPovs[k] = povs[k];
             }
+
+            Array.Copy(axes, BaselineAxes, Math.Min(axes.Length, BaselineAxes.Length));
 
             // Se o estado inicial não pôde ser lido de verdade (arrays vazios), ainda assim considera referência.
             HasBaseline = true;

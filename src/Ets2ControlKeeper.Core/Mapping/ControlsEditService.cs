@@ -51,7 +51,7 @@ public sealed class ControlsEditService
         }
 
         BackupManifest manifest = _backupStore.CreateBackup(
-            "Mapear botões",
+            "Mapear controles",
             null,
             string.Empty,
             plan.Summary,
@@ -93,6 +93,15 @@ public sealed class ControlsEditService
                 if (line is null || !string.Equals(line.Expression, change.NewExpression, StringComparison.Ordinal))
                 {
                     throw new InvalidDataException($"O binding da ação '{change.Action}' não confere após a gravação.");
+                }
+            }
+
+            foreach (AxisChange change in plan.ChangedAxisBindings)
+            {
+                ControlsLine? line = written.Find("input", change.InputName);
+                if (line is null || !string.Equals(line.Expression, change.NewExpression, StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException($"O eixo da função '{change.InputName}' não confere após a gravação.");
                 }
             }
         }

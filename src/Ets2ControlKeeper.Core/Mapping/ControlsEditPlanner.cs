@@ -7,9 +7,10 @@ namespace Ets2ControlKeeper.Core.Mapping;
 
 /// <summary>
 /// Calcula o que o mapeador vai alterar no controls.sii de um perfil, sem gravar nada.
-/// Somente tokens físicos de joystick nas linhas "mix &lt;ação&gt;" simples são alterados;
-/// termos lógicos, estrutura, versão e demais linhas ficam intactos (exceto GUIDs de instância
-/// de dispositivos que mudaram de porta USB, com o mesmo critério da aplicação de presets).
+/// Somente tokens físicos de joystick nas linhas "mix &lt;ação&gt;" simples e o eixo das linhas
+/// "input &lt;função&gt;" são alterados; termos lógicos, expressões mix, constantes, estrutura,
+/// versão e demais linhas ficam intactos (exceto GUIDs de instância de dispositivos que mudaram
+/// de porta USB, com o mesmo critério da aplicação de presets).
 /// </summary>
 public sealed class ControlsEditPlanner
 {
@@ -59,7 +60,8 @@ public sealed class ControlsEditPlanner
         IReadOnlyList<BindingEdit> edits,
         IReadOnlyList<InputDeviceInfo> currentDevices,
         bool gameRunning,
-        string? deviceScanError = null)
+        string? deviceScanError = null,
+        IReadOnlyList<AxisEdit>? axisEdits = null)
     {
         string targetDirectory = Path.GetFullPath(target.DirectoryPath);
         if (!Directory.Exists(targetDirectory))
@@ -133,7 +135,9 @@ public sealed class ControlsEditPlanner
 
         var replacements = new Dictionary<string, string>(StringComparer.Ordinal);
         var changes = new List<BindingChange>();
+        var axisChanges = new List<AxisChange>();
         var seenActions = new HashSet<string>(StringComparer.Ordinal);
+        var seenInputs = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (BindingEdit edit in edits ?? Array.Empty<BindingEdit>())
         {
@@ -181,6 +185,51 @@ public sealed class ControlsEditPlanner
                 changed));
         }
 
+        foreach (AxisEdit edit in axisEdits ?? Array.Empty<AxisEdit>())
+        {
+            string inputName = (edit.Input ?? string.Empty).Trim();
+            if (inputName.Length == 0)
+            {
+                throw new MappingValidationException("Função de eixo vazia na lista de alterações do mapeador.");
+            }
+
+            if (!seenInputs.Add(inputName))
+            {
+                throw new MappingValidationException($"A função de eixo '{inputName}' foi incluída mais de uma vez nas alterações.");
+            }
+
+            ControlsLine line = remapped.Find("input", inputName)
+                ?? throw new MappingValidationException($"A função de eixo '{MappingAxisCatalog.DisplayName(inputName)}' não existe no controls.sii deste perfil.");
+
+            string oldExpression = line.Expression;
+            if (!AxisBinding.TryParseToken(oldExpression, out PhysicalToken? oldToken))
+            {
+                throw new MappingValidationException(
+                    $"A linha input de '{MappingAxisCatalog.DisplayName(inputName)}' usa uma expressão composta ou desconhecida e não pode ser editada pelo mapeador. Nenhum arquivo foi alterado.");
+            }
+
+            if (edit.Token is not null && edit.Token.Kind != PhysicalTokenKind.Axis)
+            {
+                throw new MappingValidationException("Linhas input só aceitam eixos analógicos; botões e POVs são vinculados a ações mix.");
+            }
+
+            string newExpression = AxisBinding.SetToken(oldExpression, edit.Token);
+            bool changed = !string.Equals(oldExpression, newExpression, StringComparison.Ordinal);
+            if (changed)
+            {
+                replacements[line.LogicalKey] = ControlsParser.BuildContent("input", inputName, $"`{newExpression}`");
+            }
+
+            axisChanges.Add(new AxisChange(
+                inputName,
+                MappingAxisCatalog.GetLabel(inputName) ?? inputName,
+                oldExpression,
+                newExpression,
+                oldToken,
+                edit.Token,
+                changed));
+        }
+
         string newText = replacements.Count == 0 ? remap.Text : remapped.RenderWithReplacements(replacements);
         ControlsDocument validated;
         try
@@ -192,8 +241,9 @@ public sealed class ControlsEditPlanner
             throw new InvalidOperationException($"O controls.sii gerado pelo mapeador ficou inválido: {ex.Message}", ex);
         }
 
-        VerifyStructure(document, remapped, validated, changes);
+        VerifyStructure(document, remapped, validated, changes, axisChanges);
         AddDuplicateWarnings(validated, changes, warnings);
+        AddAxisDuplicateWarnings(validated, axisChanges, warnings);
 
         bool willWrite = !string.Equals(newText, originalText, StringComparison.Ordinal);
 
@@ -203,6 +253,7 @@ public sealed class ControlsEditPlanner
             NewControlsText = newText,
             ResultingControlsVersion = document.Version,
             Changes = changes,
+            AxisChanges = axisChanges,
             Remap = remap,
             Warnings = warnings,
             SourceHash = currentHash,
@@ -215,7 +266,8 @@ public sealed class ControlsEditPlanner
         ControlsDocument original,
         ControlsDocument remapped,
         ControlsDocument edited,
-        IReadOnlyList<BindingChange> changes)
+        IReadOnlyList<BindingChange> changes,
+        IReadOnlyList<AxisChange> axisChanges)
     {
         if (edited.Version != original.Version
             || edited.Lines.Count != original.Lines.Count
@@ -225,7 +277,7 @@ public sealed class ControlsEditPlanner
         }
 
         var allowedChanges = new HashSet<string>(
-            changes.Where(c => c.Changed).Select(c => $"mix:{c.Action}"),
+            changes.Where(c => c.Changed).Select(c => $"mix:{c.Action}").Concat(axisChanges.Where(c => c.Changed).Select(c => $"input:{c.InputName}")),
             StringComparer.Ordinal);
 
         foreach (ControlsLine line in original.Lines)
@@ -282,6 +334,55 @@ public sealed class ControlsEditPlanner
             else if (after.PhysicalTokens.Count != 1 || after.PhysicalTokens[0] != change.NewToken)
             {
                 throw new InvalidOperationException($"A ação '{change.Action}' não ficou com o token físico esperado.");
+            }
+        }
+
+        foreach (AxisChange change in axisChanges.Where(c => c.Changed))
+        {
+            ControlsLine line = edited.Find("input", change.InputName)
+                ?? throw new InvalidOperationException($"A função de eixo '{change.InputName}' desapareceu do controls.sii editado.");
+            if (!string.Equals(line.Expression, change.NewExpression, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"A linha input gerada para '{change.InputName}' não confere.");
+            }
+
+            if (!AxisBinding.TryParseToken(change.NewExpression, out PhysicalToken? after) || after != change.NewToken)
+            {
+                throw new InvalidOperationException($"A função de eixo '{change.InputName}' não ficou com o eixo esperado.");
+            }
+        }
+    }
+
+    private static void AddAxisDuplicateWarnings(ControlsDocument document, IReadOnlyList<AxisChange> axisChanges, List<string> warnings)
+    {
+        var warned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (AxisChange change in axisChanges.Where(c => c.Changed && c.NewToken is not null))
+        {
+            PhysicalToken token = change.NewToken!;
+            if (!warned.Add(token.Binding))
+            {
+                continue;
+            }
+
+            var users = new List<string>();
+            foreach (ControlsLine line in document.Lines)
+            {
+                if (line.Kind == "input"
+                    && AxisBinding.TryParseToken(line.Expression, out PhysicalToken? axis)
+                    && axis == token)
+                {
+                    users.Add(MappingAxisCatalog.DisplayName(line.Name));
+                }
+                else if (line.Kind == "mix" && BindingExpression.FindJoystickTokens(line.Expression).Contains(token))
+                {
+                    users.Add(MappingCatalog.DisplayName(line.Name));
+                }
+            }
+
+            if (users.Count > 1)
+            {
+                warnings.Add(
+                    $"O {token.DisplayWithSlot} ficou vinculado a mais de uma função: {string.Join(", ", users)}. O ETS2 vai usar o mesmo eixo em todas elas.");
             }
         }
     }

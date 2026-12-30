@@ -116,11 +116,12 @@
                 <StackPanel Grid.Row="0" Margin="0,0,0,8">
                     <TextBlock Text="Ações do volante" Style="{StaticResource CardTitleStyle}"/>
                     <TextBlock x:Name="ActionsCountText" Style="{StaticResource CaptionStyle}" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="FeaturedCountText" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                 </StackPanel>
 
                 <Grid Grid.Row="1">
                     <TextBox x:Name="SearchBox" MaxLength="80" TextChanged="SearchBox_TextChanged" Padding="10,7"/>
-                    <TextBlock x:Name="SearchPlaceholder" Text="Buscar ação (ex.: ligar motor, seta, farol)…" IsHitTestVisible="False"
+                    <TextBlock x:Name="SearchPlaceholder" Text="Buscar ação ou eixo (ex.: ligar motor, freio, farol)…" IsHitTestVisible="False"
                                Foreground="{StaticResource TextMutedBrush}" FontSize="13" Margin="12,0,0,0" VerticalAlignment="Center"/>
                 </Grid>
 
@@ -137,7 +138,7 @@
                 </Grid>
 
                 <TextBlock Grid.Row="4" x:Name="ActionsFooterText" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,6,0,0"
-                           Text="Só aparecem ações com binding simples de botões/teclas (linhas mix do controls.sii). Ações com memory(), modifier() ou contas ficam de fora."/>
+                           Text="Só aparecem ações com binding simples de botões/teclas (linhas mix) e eixos simples (linhas input). Ações com memory(), modifier() ou contas ficam de fora."/>
             </Grid>
         </Border>
 
@@ -161,7 +162,7 @@
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                         <Grid>
                             <TextBlock x:Name="DetailEmptyText" Style="{StaticResource EmptyHintStyle}" Visibility="Collapsed"
-                                       Text="Selecione uma ação na lista para ver e alterar o botão vinculado."/>
+                                       Text="Selecione uma ação ou eixo na lista para ver e alterar o vínculo."/>
                             <StackPanel x:Name="DetailContent" Visibility="Collapsed" Margin="0,0,6,0">
                                 <TextBlock x:Name="DetailTitle" FontSize="16" FontWeight="Bold" TextWrapping="Wrap"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
@@ -172,9 +173,14 @@
                                 </StackPanel>
                                 <TextBlock x:Name="DetailHintText" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,6,0,0"/>
 
-                                <TextBlock Text="BOTÃO / POV ATUAL" Style="{StaticResource SectionLabelStyle}" Margin="0,12,0,5"/>
+                                <TextBlock x:Name="DetailBindingLabel" Text="BOTÃO / POV ATUAL" Style="{StaticResource SectionLabelStyle}" Margin="0,12,0,5"/>
                                 <WrapPanel x:Name="DetailTokensPanel"/>
                                 <TextBlock x:Name="DetailNoTokenText" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"/>
+
+                                <StackPanel x:Name="ConflictSection" Visibility="Collapsed" Margin="0,10,0,0">
+                                    <TextBlock x:Name="ConflictSectionLabel" Text="BOTÃO EM USO POR OUTRA AÇÃO" Style="{StaticResource SectionLabelStyle}" Foreground="{StaticResource WarningBrush}"/>
+                                    <StackPanel x:Name="ConflictList" Margin="0,6,0,0"/>
+                                </StackPanel>
 
                                 <Border x:Name="DetailPendingBox" Background="{StaticResource AccentSoftBrush}" BorderBrush="{StaticResource AccentBorderBrush}"
                                         BorderThickness="1" CornerRadius="7" Padding="9,7" Margin="0,6,0,0" Visibility="Collapsed">
@@ -184,16 +190,11 @@
                                     </StackPanel>
                                 </Border>
 
-                                <TextBlock Text="EXPRESSÃO NO CONTROLS.SII" Style="{StaticResource SectionLabelStyle}" Margin="0,12,0,5"/>
+                                <TextBlock x:Name="DetailExpressionLabel" Text="EXPRESSÃO NO CONTROLS.SII" Style="{StaticResource SectionLabelStyle}" Margin="0,12,0,5"/>
                                 <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="7" Padding="9,7">
                                     <TextBlock x:Name="DetailExpressionText" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="17"/>
                                 </Border>
                                 <TextBlock x:Name="DetailExpressionNote" Style="{StaticResource CaptionStyle}" Margin="0,5,0,0" TextWrapping="Wrap"/>
-
-                                <StackPanel x:Name="ConflictSection" Visibility="Collapsed" Margin="0,12,0,0">
-                                    <TextBlock Text="BOTÃO EM USO POR OUTRA AÇÃO" Style="{StaticResource SectionLabelStyle}" Foreground="{StaticResource WarningBrush}"/>
-                                    <StackPanel x:Name="ConflictList" Margin="0,6,0,0"/>
-                                </StackPanel>
 
                                 <Border x:Name="CaptureFeedbackBox" Background="{StaticResource WarningSoftBrush}" BorderBrush="{StaticResource WarningBorderBrush}"
                                         BorderThickness="1" CornerRadius="7" Padding="9,7" Margin="0,10,0,0" Visibility="Collapsed">
@@ -247,7 +248,7 @@
                             <ItemsControl x:Name="PendingList" ItemTemplate="{StaticResource MapperPendingTemplate}"/>
                         </ScrollViewer>
                         <TextBlock x:Name="PendingEmptyText" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,2,0,0"
-                                   Text="Nenhuma alteração pendente. Selecione uma ação, clique em Capturar e pressione o botão/POV desejado."/>
+                                   Text="Nenhuma alteração pendente. Selecione uma ação ou eixo, clique em Capturar e pressione o botão/POV ou mova o eixo desejado."/>
                     </StackPanel>
 
                     <StackPanel Grid.Row="2" Margin="0,10,0,0">

@@ -34,41 +34,28 @@ public partial class MappingPreviewWindow : Window
         GameBanner.Visibility = plan.GameRunningAtPreview ? Visibility.Visible : Visibility.Collapsed;
         SummaryText.Text = plan.Summary;
 
-        List<MappingChangeRow> rows = plan.ChangedBindings
-            .Select(change =>
-            {
-                string badge;
-                System.Windows.Media.Brush foreground;
-                System.Windows.Media.Brush background;
-                if (change.NewToken is null)
-                {
-                    badge = "Remover";
-                    foreground = Palette.Warning;
-                    background = Palette.WarningSoft;
-                }
-                else if (change.OldTokens.Count == 0)
-                {
-                    badge = "Adicionar";
-                    foreground = Palette.Success;
-                    background = Palette.SuccessSoft;
-                }
-                else
-                {
-                    badge = "Trocar";
-                    foreground = Palette.Accent;
-                    background = Palette.AccentSoft;
-                }
+        var rows = new List<MappingChangeRow>();
+        foreach (BindingChange change in plan.ChangedBindings)
+        {
+            rows.Add(BuildChangeRow(
+                change.Label,
+                change.Action,
+                change.OldExpression,
+                change.NewExpression,
+                removing: change.NewToken is null,
+                adding: change.OldTokens.Count == 0));
+        }
 
-                return new MappingChangeRow(
-                    change.Label,
-                    change.Action,
-                    $"Antes:  {FormatExpression(change.OldExpression)}",
-                    $"Depois: {FormatExpression(change.NewExpression)}",
-                    badge,
-                    foreground,
-                    background);
-            })
-            .ToList();
+        foreach (AxisChange change in plan.ChangedAxisBindings)
+        {
+            rows.Add(BuildChangeRow(
+                $"{change.Label} (eixo)",
+                change.InputName,
+                change.OldExpression,
+                change.NewExpression,
+                removing: change.NewToken is null,
+                adding: change.OldToken is null));
+        }
 
         BindingsItems.ItemsSource = rows;
         BindingsItems.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -81,6 +68,46 @@ public partial class MappingPreviewWindow : Window
 
         ApplyButton.IsEnabled = plan.HasChanges && !plan.GameRunningAtPreview;
         ApplyButton.Content = !plan.HasChanges ? "Nada a alterar" : "Aplicar mudanças";
+    }
+
+    private static MappingChangeRow BuildChangeRow(
+        string title,
+        string actionName,
+        string oldExpression,
+        string newExpression,
+        bool removing,
+        bool adding)
+    {
+        string badge;
+        System.Windows.Media.Brush foreground;
+        System.Windows.Media.Brush background;
+        if (removing)
+        {
+            badge = "Remover";
+            foreground = Palette.Warning;
+            background = Palette.WarningSoft;
+        }
+        else if (adding)
+        {
+            badge = "Adicionar";
+            foreground = Palette.Success;
+            background = Palette.SuccessSoft;
+        }
+        else
+        {
+            badge = "Trocar";
+            foreground = Palette.Accent;
+            background = Palette.AccentSoft;
+        }
+
+        return new MappingChangeRow(
+            title,
+            actionName,
+            $"Antes:  {FormatExpression(oldExpression)}",
+            $"Depois: {FormatExpression(newExpression)}",
+            badge,
+            foreground,
+            background);
     }
 
     private static string FormatExpression(string expression) =>

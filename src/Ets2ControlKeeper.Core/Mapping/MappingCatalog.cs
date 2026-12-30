@@ -4,6 +4,7 @@ namespace Ets2ControlKeeper.Core.Mapping;
 
 public static class MappingCategories
 {
+    public const string Axes = "Volante e pedais";
     public const string Engine = "Motor e ignição";
     public const string Transmission = "Câmbio";
     public const string Brakes = "Freios e auxiliares";
@@ -18,6 +19,7 @@ public static class MappingCategories
 
     public static readonly IReadOnlyList<string> Order =
     [
+        Axes,
         Engine,
         Transmission,
         Brakes,
@@ -33,7 +35,7 @@ public static class MappingCategories
 }
 
 /// <summary>Ação lógica do ETS2 (linha "mix &lt;nome&gt;" do controls.sii) com rótulo em português.</summary>
-public sealed record MappingActionDefinition(string Name, string Category, string Label, string Hint = "");
+public sealed record MappingActionDefinition(string Name, string Category, string Label, string Hint = "", bool Featured = false);
 
 /// <summary>Ação do catálogo presente no controls.sii analisado, com a expressão atual.</summary>
 public sealed record MappingActionBinding(
@@ -108,18 +110,21 @@ public static class MappingCatalog
         var list = new List<MappingActionDefinition>();
         void Add(string name, string category, string label, string hint = "") =>
             list.Add(new MappingActionDefinition(name, category, label, hint));
+        // Controles principais: aparecem no filtro "Principais" do mapeador.
+        void AddFeatured(string name, string category, string label, string hint = "") =>
+            list.Add(new MappingActionDefinition(name, category, label, hint, Featured: true));
 
         // Motor e ignição
-        Add("engine", engine, "Ligar/desligar motor", "Liga e desliga o motor (tecla padrão: E).");
+        AddFeatured("engine", engine, "Ligar/desligar motor", "Liga e desliga o motor (tecla padrão: E).");
         Add("engineelect", engine, "Partida elétrica do motor", "Motor de arranque elétrico, para caminhões com ignição eletrônica.");
         Add("ignitionon", engine, "Ligar ignição");
         Add("ignitionoff", engine, "Desligar ignição");
         Add("ignitionstrt", engine, "Dar partida (ignição)", "Aciona a partida mantendo a ignição ligada.");
 
         // Câmbio
-        Add("gearup", transmission, "Subir marcha", "Marcha acima (padrão: Shift).");
-        Add("geardown", transmission, "Reduzir marcha", "Marcha abaixo (padrão: Ctrl).");
-        Add("gearsel1tgl", transmission, "Alternar faixa do câmbio (range)", "Botão de faixa do câmbio H (range/splitter).");
+        AddFeatured("gearup", transmission, "Subir marcha", "Marcha acima (padrão: Shift).");
+        AddFeatured("geardown", transmission, "Reduzir marcha", "Marcha abaixo (padrão: Ctrl).");
+        AddFeatured("gearsel1tgl", transmission, "Alternar faixa do câmbio (range)", "Botão de faixa do câmbio H (range/splitter).");
         Add("gearsel1on", transmission, "Faixa do câmbio 1 — ativar");
         Add("gearsel1off", transmission, "Faixa do câmbio 1 — desativar");
         Add("gearsel2tgl", transmission, "Alternar seletor de câmbio 2");
@@ -131,9 +136,9 @@ public static class MappingCatalog
         }
 
         // Freios e auxiliares
-        Add("parkingbrake", brakes, "Freio de estacionamento", "Freio de mão (padrão: Espaço).");
+        AddFeatured("parkingbrake", brakes, "Freio de estacionamento", "Freio de mão (padrão: Espaço).");
         Add("trailerbrake", brakes, "Freio do reboque");
-        Add("motorbrake", brakes, "Freio motor", "Freio motor (padrão: B).");
+        AddFeatured("motorbrake", brakes, "Freio motor", "Freio motor (padrão: B).");
         Add("engbraketog", brakes, "Alternar freio motor");
         Add("engbrakeup", brakes, "Aumentar potência do freio motor");
         Add("engbrakedwn", brakes, "Reduzir potência do freio motor");
@@ -149,31 +154,31 @@ public static class MappingCatalog
         Add("embrake", brakes, "Freio de emergência");
 
         // Luzes e sinalização
-        Add("light", lights, "Faróis (ciclar)", "Alterna entre luzes apagadas, estacionamento e faróis (padrão: L).");
+        AddFeatured("light", lights, "Faróis (ciclar)", "Alterna entre luzes apagadas, estacionamento e faróis (padrão: L).");
         Add("lightoff", lights, "Luzes apagadas");
         Add("lightpark", lights, "Luzes de estacionamento");
         Add("lighton", lights, "Faróis acesos");
-        Add("hblight", lights, "Farol alto", "Luz alta (padrão: K).");
-        Add("lblinker", lights, "Seta esquerda");
+        AddFeatured("hblight", lights, "Farol alto", "Luz alta (padrão: K).");
+        AddFeatured("lblinker", lights, "Seta esquerda");
         Add("lblinkerh", lights, "Seta esquerda (modo alternativo)");
-        Add("rblinker", lights, "Seta direita");
+        AddFeatured("rblinker", lights, "Seta direita");
         Add("rblinkerh", lights, "Seta direita (modo alternativo)");
-        Add("flasher4way", lights, "Pisca-alerta", "Liga os quatro piscas (padrão: F).");
+        AddFeatured("flasher4way", lights, "Pisca-alerta", "Liga os quatro piscas (padrão: F).");
         Add("beacon", lights, "Giroflex / luz de emergência", "Luz de alerta no teto (padrão: O).");
         Add("cabinlight", lights, "Luz da cabine");
-        Add("lighthorn", lights, "Lampejar farol", "Dá um lampejo nos faróis (padrão: J).");
-        Add("horn", lights, "Buzina", "Buzina elétrica (padrão: H).");
+        AddFeatured("lighthorn", lights, "Lampejar farol", "Dá um lampejo nos faróis (padrão: J).");
+        AddFeatured("horn", lights, "Buzina", "Buzina elétrica (padrão: H).");
         Add("airhorn", lights, "Buzina a ar", "Buzina de ar comprimido (padrão: N).");
 
         // Limpadores e condução
-        Add("wipers", driving, "Limpadores (ciclar)", "Percorre as velocidades do limpador (padrão: P).");
+        AddFeatured("wipers", driving, "Limpadores (ciclar)", "Percorre as velocidades do limpador (padrão: P).");
         Add("wipersback", driving, "Limpadores (modo anterior)");
         Add("wipers0", driving, "Limpador desligado");
         Add("wipers1", driving, "Limpador intermitente");
         Add("wipers2", driving, "Limpador lento");
         Add("wipers3", driving, "Limpador rápido");
         Add("wipers4", driving, "Limpador velocidade máxima");
-        Add("cruiectrl", driving, "Piloto automático (ligar/desligar)", "Piloto automático (padrão: C).");
+        AddFeatured("cruiectrl", driving, "Piloto automático (ligar/desligar)", "Piloto automático (padrão: C).");
         Add("cruiectrlinc", driving, "Piloto automático — aumentar velocidade");
         Add("cruiectrldec", driving, "Piloto automático — reduzir velocidade");
         Add("cruiectrlres", driving, "Piloto automático — retomar");
@@ -215,7 +220,7 @@ public static class MappingCatalog
             Add($"cam{cam}", camera, $"Câmera {cam}", "Câmera fixa do caminhão.");
         }
 
-        Add("camcycle", camera, "Alternar câmera", "Passa para a próxima câmera.");
+        AddFeatured("camcycle", camera, "Alternar câmera", "Passa para a próxima câmera.");
         Add("camreset", camera, "Centralizar câmera");
         Add("camrotate", camera, "Girar câmera com o mouse");
         Add("camzoomin", camera, "Aproximar câmera");
@@ -228,19 +233,19 @@ public static class MappingCatalog
         Add("camup", camera, "Câmera — subir");
         Add("camdown", camera, "Câmera — descer");
         Add("cammove", camera, "Mover câmera com o mouse");
-        Add("lookleft", camera, "Olhar para a esquerda", "Olhar rápido para a esquerda (padrão: / do teclado numérico).");
-        Add("lookright", camera, "Olhar para a direita", "Olhar rápido para a direita (padrão: * do teclado numérico).");
+        AddFeatured("lookleft", camera, "Olhar para a esquerda", "Olhar rápido para a esquerda (padrão: / do teclado numérico).");
+        AddFeatured("lookright", camera, "Olhar para a direita", "Olhar rápido para a direita (padrão: * do teclado numérico).");
         for (int pos = 1; pos <= 9; pos++)
         {
             Add($"lookpos{pos}", camera, $"Posição de olhar {pos}");
         }
 
-        Add("showmirrors", camera, "Mostrar espelhos", "Espelhos virtuais na tela (padrão: F2).");
+        AddFeatured("showmirrors", camera, "Mostrar espelhos", "Espelhos virtuais na tela (padrão: F2).");
         Add("showhud", camera, "Mostrar/ocultar HUD", "Painel de informações na tela (padrão: F3).");
         Add("parking_cams", camera, "Câmeras de estacionamento");
 
         // Interface e mapa
-        Add("navmap", ui, "Abrir/fechar mapa", "Mapa e navegação (padrão: M).");
+        AddFeatured("navmap", ui, "Abrir/fechar mapa", "Mapa e navegação (padrão: M).");
         Add("display", ui, "Alternar display do painel", "Troca as informações do display do caminhão (padrão: I).");
         Add("mapcenter", ui, "Centralizar mapa");
         Add("dashmapzoom", ui, "Zoom do mapa no painel");
@@ -275,5 +280,82 @@ public static class MappingCatalog
         Add("attach", trailer, "Acoplar/desacoplar reboque", "Acopla ou desacopla o reboque (padrão: T).");
 
         return list;
+    }
+}
+
+/// <summary>Função analógica do ETS2 ligada por uma linha "input &lt;nome&gt;" do controls.sii.</summary>
+public sealed record MappingAxisDefinition(string InputName, string Category, string Label, string Hint = "", bool Featured = false);
+
+/// <summary>Função analógica presente no controls.sii analisado, com o eixo atual (se houver).</summary>
+public sealed record MappingAxisBinding(
+    MappingAxisDefinition Definition,
+    ControlsLine Line,
+    PhysicalToken? Token,
+    bool IsEditable,
+    string? Reason)
+{
+    public string Name => Definition.InputName;
+
+    public string Label => Definition.Label;
+
+    public string Category => Definition.Category;
+
+    public string Expression => Line.Expression;
+}
+
+/// <summary>
+/// Catálogo de eixos analógicos editáveis (volante, acelerador, freio e embreagem).
+/// Cada função é uma linha "input" que aponta para um único eixo de joystick (ex.: joy2.x);
+/// as expressões mix que consomem j_steer, j_throttle etc. não são alteradas.
+/// Eixos de câmera (j_look_ud, j_look_lr) ficam de fora.
+/// </summary>
+public static class MappingAxisCatalog
+{
+    private static readonly IReadOnlyList<MappingAxisDefinition> Definitions =
+    [
+        new("j_steer", MappingCategories.Axes, "Volante", "Eixo analógico do volante (direção). As expressões de direção e as constantes de calibração não são alteradas.", true),
+        new("j_throttle", MappingCategories.Axes, "Acelerador", "Eixo analógico do acelerador. A zona morta e a inversão atuais continuam valendo.", true),
+        new("j_brake", MappingCategories.Axes, "Freio", "Eixo analógico do freio de serviço (pedal do meio). A zona morta e a inversão atuais continuam valendo.", true),
+        new("j_clutch", MappingCategories.Axes, "Embreagem", "Eixo analógico da embreagem (pedal esquerdo). A zona morta e a inversão atuais continuam valendo.", true),
+    ];
+
+    private static readonly Dictionary<string, MappingAxisDefinition> ByName =
+        Definitions.ToDictionary(d => d.InputName, StringComparer.Ordinal);
+
+    public static IReadOnlyList<MappingAxisDefinition> All => Definitions;
+
+    public static IReadOnlyList<MappingAxisBinding> Resolve(ControlsDocument document)
+    {
+        var result = new List<MappingAxisBinding>();
+        foreach (MappingAxisDefinition definition in Definitions)
+        {
+            ControlsLine? line = document.Find("input", definition.InputName);
+            if (line is null)
+            {
+                continue;
+            }
+
+            string expression = line.Expression;
+            bool editable = AxisBinding.TryParseToken(expression, out PhysicalToken? token);
+            result.Add(new MappingAxisBinding(
+                definition,
+                line,
+                token,
+                editable,
+                editable ? null : "A linha input usa uma expressão que o mapeador não altera (só um eixo de joystick simples, ex.: joy2.x)."));
+        }
+
+        return result;
+    }
+
+    public static MappingAxisDefinition? Find(string inputName) =>
+        ByName.TryGetValue(inputName ?? string.Empty, out MappingAxisDefinition? definition) ? definition : null;
+
+    public static string? GetLabel(string inputName) => Find(inputName)?.Label;
+
+    public static string DisplayName(string inputName)
+    {
+        MappingAxisDefinition? definition = Find(inputName);
+        return definition is null ? inputName : $"{definition.Label} ({inputName})";
     }
 }

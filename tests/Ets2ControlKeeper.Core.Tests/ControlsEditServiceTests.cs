@@ -42,10 +42,14 @@ public class ControlsEditServiceTests
         public Ets2Profile Profile(string hex = FakeEts2Home.DragoulHex) =>
             Ets2ProfileScanner.Scan(Fake.Home).Profiles.Single(p => p.Id == hex && p.Kind == Ets2ProfileKind.SteamCloud);
 
-        public ControlsEditPlan Plan(Ets2Profile target, IReadOnlyList<BindingEdit> edits, IReadOnlyList<InputDeviceInfo>? devices = null)
+        public ControlsEditPlan Plan(
+            Ets2Profile target,
+            IReadOnlyList<BindingEdit> edits,
+            IReadOnlyList<InputDeviceInfo>? devices = null,
+            IReadOnlyList<AxisEdit>? axisEdits = null)
         {
             ProfileControlsLoad load = Planner.LoadProfile(target);
-            return Planner.BuildPlan(target, load.Sha256, edits, devices ?? DeviceFixtures.Both(), Probe.IsRunning());
+            return Planner.BuildPlan(target, load.Sha256, edits, devices ?? DeviceFixtures.Both(), Probe.IsRunning(), axisEdits: axisEdits);
         }
 
         public void Dispose()
@@ -75,7 +79,7 @@ public class ControlsEditServiceTests
         Assert.Equal(["controls.sii"], result.WrittenFiles);
         Assert.NotNull(result.Backup);
         BackupManifest manifest = result.Backup!;
-        Assert.Equal("Mapear botões", manifest.Reason);
+        Assert.Equal("Mapear controles", manifest.Reason);
         Assert.Equal("Draghoul", manifest.TargetProfileName);
         Assert.Equal(Ets2ProfileKind.SteamCloud, manifest.TargetProfileKind);
         Assert.Equal(plan.Summary, manifest.StrategyDescription);
@@ -109,6 +113,46 @@ public class ControlsEditServiceTests
         Assert.Contains("controls.sii", restored.RestoredFiles);
         Assert.Equal(originalBytes, File.ReadAllBytes(controlsPath));
         Assert.Equal(2, ctx.Backups.List().Count);
+    }
+
+    [Fact]
+    public void Apply_AxisEdit_WritesOnlyInputLine_KeepsMixExpressions_AndRestoreRoundTrips()
+    {
+        using var ctx = new Context();
+        string dir = ctx.Fake.AddSteamProfile(FakeEts2Home.DragoulHex, withControls: true);
+        string controlsPath = Path.Combine(dir, "controls.sii");
+        byte[] originalBytes = File.ReadAllBytes(controlsPath);
+        Ets2Profile profile = ctx.Profile();
+        ControlsEditPlan plan = ctx.Plan(
+            profile,
+            [],
+            axisEdits: [new AxisEdit("j_brake", PhysicalToken.Axis("joy2", "rz")), new AxisEdit("j_throttle", PhysicalToken.Axis("joy2", "ry"))]);
+        Assert.Equal(2, plan.ChangedAxisBindingsCount);
+        Assert.Empty(plan.Changes);
+
+        ControlsEditResult result = ctx.Service.Apply(plan, T0);
+
+        Assert.True(result.Changed);
+        Assert.Equal("Mapear controles", result.Backup!.Reason);
+        ControlsDocument written = ControlsParser.Parse(TextFile.ReadText(controlsPath));
+        Assert.Equal("joy2.ry", written.Find("input", "j_throttle")!.Expression);
+        Assert.Equal("joy2.rz", written.Find("input", "j_brake")!.Expression);
+        Assert.Equal("joy2.x", written.Find("input", "j_steer")!.Expression);
+        Assert.Equal("joy.x", written.Find("input", "j_clutch")!.Expression);
+
+        ControlsDocument original = ControlsParser.Parse(System.Text.Encoding.UTF8.GetString(originalBytes));
+        var changedKeys = original.Lines
+            .Where(l => !string.Equals(l.Content, written.ByKey[l.LogicalKey].Content, StringComparison.Ordinal))
+            .Select(l => l.LogicalKey)
+            .ToList();
+        Assert.Equal(["input:j_throttle", "input:j_brake"], changedKeys);
+        Assert.Equal(original.Find("mix", "steering")!.Content, written.Find("mix", "steering")!.Content);
+        Assert.Equal(original.Find("mix", "aforward")!.Content, written.Find("mix", "aforward")!.Content);
+        Assert.Equal(original.Find("constant", "c_jithrottle")!.Content, written.Find("constant", "c_jithrottle")!.Content);
+
+        RestoreResult restored = ctx.Restorer.RestoreBackup(result.Backup, T0.AddMinutes(5));
+        Assert.True(restored.Changed);
+        Assert.Equal(originalBytes, File.ReadAllBytes(controlsPath));
     }
 
     [Fact]

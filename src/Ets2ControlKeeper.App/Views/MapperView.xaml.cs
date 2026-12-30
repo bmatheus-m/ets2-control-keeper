@@ -18,17 +18,21 @@ using Ets2ControlKeeper.Core.Sii;
 namespace Ets2ControlKeeper.App.Views;
 
 /// <summary>
-/// Mapeador interativo: lista as ações editáveis do controls.sii do perfil selecionado,
-/// captura botões/POV via DirectInput e aplica as alterações com prévia e backup.
+/// Mapeador interativo: lista as ações e eixos editáveis do controls.sii do perfil selecionado,
+/// captura botões/POV e eixos analógicos via DirectInput e aplica as alterações com prévia e backup.
 /// </summary>
 public partial class MapperView : UserControl
 {
     private const string InvalidStaleMarker = "\u0000inválido";
 
+    /// <summary>Tag do chip "Principais" (não colide com nomes de categoria).</summary>
+    private const string FeaturedFilter = "\u0001principais";
+
     private readonly ControlsEditPlanner _planner = new();
     private readonly ObservableCollection<ProfileRow> _profileRows = new();
     private readonly Dictionary<string, PendingEdit> _pending = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _effectiveExpressions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _effectiveInputs = new(StringComparer.Ordinal);
 
     private PresetService? _presetService;
     private IGameProcessProbe? _probe;
@@ -48,16 +52,19 @@ public partial class MapperView : UserControl
     private ProfileControlsLoad? _load;
     private ControlsDocument? _rowsDocument;
     private List<MappingActionBinding> _bindings = new();
+    private List<MappingAxisBinding> _axisBindings = new();
     private List<MapperActionRow> _rows = new();
     private MapperActionRow? _selectedRow;
     private string? _selectedKey;
     private string? _selectedActionName;
-    private string _selectedCategory = string.Empty;
+    private string _selectedCategory = FeaturedFilter;
     private string? _staleHash;
     private bool _staleInvalid;
     private string? _captureMessage;
     private string? _captureFeedback;
     private int _unmappedCount;
+    private int _featuredTotal;
+    private int _featuredMapped;
 
     private bool _suppressProfileSelection;
     private bool _suppressActionSelection;
@@ -163,7 +170,7 @@ public partial class MapperView : UserControl
         StopCaptureCore();
     }
 
-    private sealed record PendingEdit(string ActionName, PhysicalToken? Token);
+    private sealed record PendingEdit(string ActionName, bool IsAxis, PhysicalToken? Token);
 
     private bool IsCapturing => _captureSession is not null;
 
@@ -189,13 +196,14 @@ public partial class MapperView : UserControl
     {
         StopCaptureCore();
         _pending.Clear();
+        _effectiveInputs.Clear();
         _staleHash = null;
         _staleInvalid = false;
         _selectedActionName = null;
         _selectedRow = null;
         _captureMessage = null;
         _captureFeedback = null;
-        _selectedCategory = string.Empty;
+        _selectedCategory = FeaturedFilter;
     }
 
     private void ReloadSelectedProfile(bool discardPending)
@@ -254,11 +262,13 @@ public partial class MapperView : UserControl
             _staleInvalid = false;
             _rowsDocument = null;
             _bindings = new List<MappingActionBinding>();
+            _axisBindings = new List<MappingAxisBinding>();
             _rows = new List<MapperActionRow>();
             _selectedRow = null;
             _selectedActionName = null;
             _effectiveExpressions.Clear();
-            _selectedCategory = string.Empty;
+            _effectiveInputs.Clear();
+            _selectedCategory = FeaturedFilter;
             RebuildCategoryChips();
             ApplyFilter();
             RenderAll();
@@ -274,8 +284,11 @@ public partial class MapperView : UserControl
         {
             _rowsDocument = _load.Document;
             _bindings = MappingCatalog.Resolve(_load.Document).Where(b => b.Analysis.IsEditable).ToList();
-            _rows = _bindings.Select(b => new MapperActionRow(b)).ToList();
-            if (_selectedCategory.Length > 0 && !_rows.Any(r => string.Equals(r.Category, _selectedCategory, StringComparison.Ordinal)))
+            _axisBindings = MappingAxisCatalog.Resolve(_load.Document).ToList();
+            _rows = _axisBindings.Select(MapperActionRow.FromAxis)
+                .Concat(_bindings.Select(MapperActionRow.FromAction))
+                .ToList();
+            if (_selectedCategory.Length > 0 && !HasRowsInCategory(_selectedCategory))
             {
                 _selectedCategory = string.Empty;
             }
@@ -289,15 +302,27 @@ public partial class MapperView : UserControl
         RenderAll();
     }
 
+    private bool HasRowsInCategory(string category) =>
+        category == FeaturedFilter
+            ? _rows.Any(r => r.IsFeatured)
+            : _rows.Any(r => string.Equals(r.Category, category, StringComparison.Ordinal));
+
     private string OriginalExpression(string actionName) =>
         _load?.Document?.Find("mix", actionName)?.Expression ?? string.Empty;
+
+    private string OriginalInputExpression(string inputName) =>
+        _load?.Document?.Find("input", inputName)?.Expression ?? string.Empty;
 
     private string EffectiveFor(string actionName) =>
         _effectiveExpressions.TryGetValue(actionName, out string? effective) ? effective : OriginalExpression(actionName);
 
+    private string EffectiveInputFor(string inputName) =>
+        _effectiveInputs.TryGetValue(inputName, out string? effective) ? effective : OriginalInputExpression(inputName);
+
     private void RefreshEffectiveExpressions()
     {
         _effectiveExpressions.Clear();
+        _effectiveInputs.Clear();
         if (_load is not { IsValid: true } || _load.Document is null)
         {
             return;
@@ -305,6 +330,26 @@ public partial class MapperView : UserControl
 
         foreach (PendingEdit edit in _pending.Values)
         {
+            if (edit.IsAxis)
+            {
+                ControlsLine? inputLine = _load.Document.Find("input", edit.ActionName);
+                if (inputLine is null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    _effectiveInputs[edit.ActionName] = AxisBinding.SetToken(inputLine.Expression, edit.Token);
+                }
+                catch (MappingValidationException)
+                {
+                    // Só edições válidas entram em _pending; por segurança a linha volta ao original.
+                }
+
+                continue;
+            }
+
             ControlsLine? line = _load.Document.Find("mix", edit.ActionName);
             if (line is null)
             {
@@ -356,54 +401,170 @@ public partial class MapperView : UserControl
     private void RefreshAllRows()
     {
         _unmappedCount = 0;
+        _featuredTotal = 0;
+        _featuredMapped = 0;
         foreach (MapperActionRow row in _rows)
         {
-            string original = OriginalExpression(row.ActionName);
-            string effective = EffectiveFor(row.ActionName);
-            BindingExpressionInfo info = BindingExpression.Analyze(effective);
-            bool hasPending = _pending.TryGetValue(row.ActionName, out PendingEdit? pending);
-            if (info.BindableTokens.Count == 0)
+            if (row.IsAxis)
             {
-                _unmappedCount++;
-            }
-
-            string bindingLine;
-            Brush bindingForeground;
-            string badgeText;
-            Brush badgeForeground = Brushes.Transparent;
-            Brush badgeBackground = Brushes.Transparent;
-            string tooltip;
-
-            if (hasPending && pending is not null)
-            {
-                bindingLine = pending.Token is null ? DescribeBinding(info) : pending.Token.DisplayWithSlot;
-                bindingForeground = Palette.Accent;
-                badgeText = pending.Token is null ? "Limpar" : "Pendente";
-                badgeForeground = Palette.Accent;
-                badgeBackground = Palette.AccentSoft;
-                tooltip = $"Alteração pendente (ainda não gravada).\nNo arquivo: {original}\nDepois de aplicar: {effective}";
+                RefreshAxisRow(row);
             }
             else
             {
-                bindingLine = DescribeBinding(info);
-                if (info.BindableTokens.Count == 0)
-                {
-                    bindingForeground = Palette.TextMuted;
-                    badgeText = "Sem botão";
-                    badgeForeground = Palette.Warning;
-                    badgeBackground = Palette.WarningSoft;
-                }
-                else
-                {
-                    bindingForeground = Palette.TextPrimary;
-                    badgeText = string.Empty;
-                }
+                RefreshActionRow(row);
+            }
+        }
+    }
 
-                tooltip = $"{row.Label} ({row.ActionName})\nExpressão: {effective}";
+    private void RefreshActionRow(MapperActionRow row)
+    {
+        string original = OriginalExpression(row.ActionName);
+        string effective = EffectiveFor(row.ActionName);
+        BindingExpressionInfo info = BindingExpression.Analyze(effective);
+        bool hasPending = _pending.TryGetValue(row.ActionName, out PendingEdit? pending);
+        bool mapped = info.BindableTokens.Count > 0;
+        if (!mapped)
+        {
+            _unmappedCount++;
+        }
+
+        if (row.IsFeatured)
+        {
+            _featuredTotal++;
+            if (mapped)
+            {
+                _featuredMapped++;
+            }
+        }
+
+        string bindingLine;
+        Brush bindingForeground;
+        string badgeText;
+        Brush badgeForeground = Brushes.Transparent;
+        Brush badgeBackground = Brushes.Transparent;
+        string tooltip;
+
+        if (hasPending && pending is not null)
+        {
+            bindingLine = pending.Token is null ? DescribeBinding(info) : pending.Token.DisplayWithSlot;
+            bindingForeground = Palette.Accent;
+            badgeText = pending.Token is null ? "Limpar" : "Pendente";
+            badgeForeground = Palette.Accent;
+            badgeBackground = Palette.AccentSoft;
+            tooltip = $"Alteração pendente (ainda não gravada).\nNo arquivo: {original}\nDepois de aplicar: {effective}";
+        }
+        else
+        {
+            bindingLine = DescribeBinding(info);
+            if (info.BindableTokens.Count == 0)
+            {
+                bindingForeground = Palette.TextMuted;
+                badgeText = "Sem botão";
+                badgeForeground = Palette.Warning;
+                badgeBackground = Palette.WarningSoft;
+            }
+            else
+            {
+                bindingForeground = Palette.TextPrimary;
+                badgeText = string.Empty;
             }
 
-            row.Update(bindingLine, bindingForeground, badgeText, badgeForeground, badgeBackground, tooltip);
+            tooltip = $"{row.Label} ({row.ActionName})\nExpressão: {effective}";
         }
+
+        row.Update(bindingLine, bindingForeground, badgeText, badgeForeground, badgeBackground, tooltip);
+    }
+
+    private void RefreshAxisRow(MapperActionRow row)
+    {
+        string original = OriginalInputExpression(row.ActionName);
+        string effective = EffectiveInputFor(row.ActionName);
+        AxisBinding.TryParseToken(effective, out PhysicalToken? token);
+        bool hasPending = _pending.TryGetValue(row.ActionName, out PendingEdit? pending);
+        bool mapped = token is not null;
+        if (!mapped)
+        {
+            _unmappedCount++;
+        }
+
+        if (row.IsFeatured)
+        {
+            _featuredTotal++;
+            if (mapped)
+            {
+                _featuredMapped++;
+            }
+        }
+
+        string bindingLine;
+        Brush bindingForeground;
+        string badgeText;
+        Brush badgeForeground = Brushes.Transparent;
+        Brush badgeBackground = Brushes.Transparent;
+        string tooltip;
+
+        if (hasPending && pending is not null)
+        {
+            bindingLine = DescribeAxis(pending.Token);
+            bindingForeground = Palette.Accent;
+            badgeText = pending.Token is null ? "Limpar" : "Pendente";
+            badgeForeground = Palette.Accent;
+            badgeBackground = Palette.AccentSoft;
+            tooltip = $"Alteração pendente (ainda não gravada).\nNo arquivo: {ShowEmpty(original)}\nDepois de aplicar: {ShowEmpty(effective)}";
+        }
+        else
+        {
+            bindingLine = DescribeAxis(token);
+            if (token is null)
+            {
+                bindingForeground = Palette.TextMuted;
+                badgeText = "Sem eixo";
+                badgeForeground = Palette.Warning;
+                badgeBackground = Palette.WarningSoft;
+            }
+            else
+            {
+                bindingForeground = Palette.TextPrimary;
+                badgeText = string.Empty;
+            }
+
+            tooltip = $"{row.Label} ({row.ActionName})\nExpressão: {ShowEmpty(effective)}";
+        }
+
+        row.Update(bindingLine, bindingForeground, badgeText, badgeForeground, badgeBackground, tooltip);
+    }
+
+    private static string ShowEmpty(string expression) => expression.Length == 0 ? "(vazia)" : expression;
+
+    private string DescribeAxis(PhysicalToken? token)
+    {
+        if (token is null)
+        {
+            return "Sem eixo analógico";
+        }
+
+        string device = DeviceNameForSlot(token.Slot);
+        return device.Length == 0 ? token.DisplayWithSlot : $"{device} · {token.DisplayWithSlot}";
+    }
+
+    private string DeviceNameForSlot(string slot)
+    {
+        if (_load is not { IsValid: true } || _load.Document is null)
+        {
+            return string.Empty;
+        }
+
+        ControlsDevice? declared = _load.Document.Devices.FirstOrDefault(d => string.Equals(d.Slot, slot, StringComparison.OrdinalIgnoreCase));
+        if (declared is null)
+        {
+            return string.Empty;
+        }
+
+        InputDeviceInfo? match = _devices.FirstOrDefault(d =>
+            string.Equals(d.InstanceGuid, declared.InstanceGuid, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(d.ProductGuid, declared.ProductGuid, StringComparison.OrdinalIgnoreCase));
+        match ??= _devices.FirstOrDefault(d => string.Equals(d.ProductGuid, declared.ProductGuid, StringComparison.OrdinalIgnoreCase));
+        return match?.Name ?? string.Empty;
     }
 
     private void RebuildCategoryChips()
@@ -412,6 +573,12 @@ public partial class MapperView : UserControl
         try
         {
             CategoryPanel.Children.Clear();
+            int featuredCount = _rows.Count(r => r.IsFeatured);
+            if (featuredCount > 0)
+            {
+                AddCategoryChip("Principais", FeaturedFilter, featuredCount);
+            }
+
             AddCategoryChip("Todas", string.Empty, _rows.Count);
             foreach (string category in MappingCategories.Order)
             {
@@ -470,8 +637,7 @@ public partial class MapperView : UserControl
     {
         string[] terms = SearchText.Terms(SearchBox.Text);
         List<MapperActionRow> filtered = _rows
-            .Where(r => (_selectedCategory.Length == 0 || string.Equals(r.Category, _selectedCategory, StringComparison.Ordinal))
-                        && r.Matches(terms))
+            .Where(r => MatchesSelectedCategory(r) && r.Matches(terms))
             .ToList();
 
         bool hadSelection = _selectedRow is not null || !string.IsNullOrEmpty(_selectedActionName);
@@ -506,7 +672,19 @@ public partial class MapperView : UserControl
             ? (_load is { IsValid: false }
                 ? "O perfil selecionado não tem um controls.sii válido para mapear."
                 : "Nenhuma ação editável disponível neste controls.sii.")
-            : "Nenhuma ação encontrada com essa busca ou categoria.";
+            : "Nenhuma ação ou eixo encontrado com essa busca ou categoria.";
+    }
+
+    private bool MatchesSelectedCategory(MapperActionRow row)
+    {
+        if (_selectedCategory.Length == 0)
+        {
+            return true;
+        }
+
+        return _selectedCategory == FeaturedFilter
+            ? row.IsFeatured
+            : string.Equals(row.Category, _selectedCategory, StringComparison.Ordinal);
     }
 
     private void RenderAll()
@@ -585,10 +763,12 @@ public partial class MapperView : UserControl
         {
             ActionsCountText.Text = "Nenhuma ação editável";
             ActionsCountText.Foreground = Palette.TextSecondary;
+            FeaturedCountText.Text = string.Empty;
+            FeaturedCountText.Visibility = Visibility.Collapsed;
             return;
         }
 
-        string text = $"{_rows.Count} ações disponíveis · {_unmappedCount} sem botão físico";
+        string text = $"{_rows.Count} ações e eixos disponíveis · {_unmappedCount} sem vínculo físico";
         if (_pending.Count > 0)
         {
             text += _pending.Count == 1 ? " · 1 pendente" : $" · {_pending.Count} pendentes";
@@ -596,6 +776,17 @@ public partial class MapperView : UserControl
 
         ActionsCountText.Text = text;
         ActionsCountText.Foreground = Palette.TextSecondary;
+
+        if (_featuredTotal > 0)
+        {
+            FeaturedCountText.Text = $"Principais: {_featuredMapped} de {_featuredTotal} mapeados";
+            FeaturedCountText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            FeaturedCountText.Text = string.Empty;
+            FeaturedCountText.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void RenderPending()
@@ -616,7 +807,7 @@ public partial class MapperView : UserControl
                 continue;
             }
 
-            rows.Add(BuildPendingRow(edit, MappingCatalog.GetLabel(edit.ActionName) ?? edit.ActionName));
+            rows.Add(BuildPendingRow(edit, PendingDisplayName(edit)));
         }
 
         PendingList.ItemsSource = rows;
@@ -625,11 +816,18 @@ public partial class MapperView : UserControl
         PendingEmptyText.Visibility = _pending.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private static string PendingDisplayName(PendingEdit edit) =>
+        edit.IsAxis
+            ? MappingAxisCatalog.DisplayName(edit.ActionName)
+            : MappingCatalog.DisplayName(edit.ActionName);
+
     private static MapperPendingRow BuildPendingRow(PendingEdit edit, string label) =>
         new(
             edit.ActionName,
             label,
-            edit.Token is null ? "Remover o botão/POV físico" : $"Vincular {edit.Token.DisplayWithSlot}",
+            edit.IsAxis
+                ? (edit.Token is null ? "Remover o eixo analógico" : $"Vincular {edit.Token.DisplayWithSlot}")
+                : (edit.Token is null ? "Remover o botão/POV físico" : $"Vincular {edit.Token.DisplayWithSlot}"),
             edit.Token is null ? Palette.Warning : Palette.Accent);
 
     private void UpdateApplyUi()
@@ -664,7 +862,7 @@ public partial class MapperView : UserControl
         }
         else
         {
-            ApplyHintText.Text = "Nenhuma alteração pendente. Capture um botão/POV e clique em Aplicar mudanças.";
+            ApplyHintText.Text = "Nenhuma alteração pendente. Capture um botão/POV ou um eixo e clique em Aplicar mudanças.";
         }
     }
 
@@ -679,7 +877,7 @@ public partial class MapperView : UserControl
         {
             DetailEmptyText.Text = _load is { IsValid: false }
                 ? "O perfil selecionado não tem um controls.sii válido para mapear."
-                : "Selecione uma ação na lista para ver e alterar o botão/POV vinculado.";
+                : "Selecione uma ação ou eixo na lista para ver e alterar o vínculo.";
             DetailTokensPanel.Children.Clear();
             ConflictSection.Visibility = Visibility.Collapsed;
             ConflictList.Children.Clear();
@@ -688,7 +886,14 @@ public partial class MapperView : UserControl
             return;
         }
 
-        MappingActionBinding binding = row!.Binding;
+        if (row!.IsAxis)
+        {
+            RenderAxisDetail(row);
+            UpdateCaptureUi();
+            return;
+        }
+
+        MappingActionBinding binding = row.Binding!;
         string action = row.ActionName;
         string effective = EffectiveFor(action);
         BindingExpressionInfo info = BindingExpression.Analyze(effective);
@@ -699,6 +904,9 @@ public partial class MapperView : UserControl
         DetailNameText.Text = action;
         DetailHintText.Text = binding.Definition.Hint ?? string.Empty;
         DetailHintText.Visibility = string.IsNullOrWhiteSpace(binding.Definition.Hint) ? Visibility.Collapsed : Visibility.Visible;
+        DetailBindingLabel.Text = "BOTÃO / POV ATUAL";
+        DetailExpressionLabel.Text = "EXPRESSÃO NO CONTROLS.SII";
+        ConflictSectionLabel.Text = "BOTÃO EM USO POR OUTRA AÇÃO";
 
         DetailTokensPanel.Children.Clear();
         if (info.BindableTokens.Count == 0)
@@ -738,6 +946,71 @@ public partial class MapperView : UserControl
 
         RenderConflicts(action, info);
         UpdateCaptureUi();
+    }
+
+    private void RenderAxisDetail(MapperActionRow row)
+    {
+        MappingAxisBinding binding = row.AxisBinding!;
+        string inputName = row.ActionName;
+        string effective = EffectiveInputFor(inputName);
+        AxisBinding.TryParseToken(effective, out PhysicalToken? token);
+        bool hasPending = _pending.TryGetValue(inputName, out PendingEdit? pending);
+
+        DetailTitle.Text = row.Label;
+        DetailCategoryText.Text = row.Category;
+        DetailNameText.Text = inputName;
+        DetailHintText.Text = binding.Definition.Hint ?? string.Empty;
+        DetailHintText.Visibility = string.IsNullOrWhiteSpace(binding.Definition.Hint) ? Visibility.Collapsed : Visibility.Visible;
+        DetailBindingLabel.Text = "EIXO ATUAL";
+        DetailExpressionLabel.Text = "EXPRESSÃO NO CONTROLS.SII (LINHA INPUT)";
+
+        DetailTokensPanel.Children.Clear();
+        if (token is null)
+        {
+            DetailTokensPanel.Visibility = Visibility.Collapsed;
+            DetailNoTokenText.Visibility = Visibility.Visible;
+            DetailNoTokenText.Text = "Sem eixo analógico — a linha input está vazia.";
+        }
+        else
+        {
+            DetailTokensPanel.Visibility = Visibility.Visible;
+            DetailNoTokenText.Visibility = Visibility.Collapsed;
+            DetailTokensPanel.Children.Add(BuildTokenChip(token, hasPending));
+            string device = DeviceNameForSlot(token.Slot);
+            if (device.Length > 0)
+            {
+                DetailTokensPanel.Children.Add(new Border
+                {
+                    Background = Palette.SurfaceAlt,
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(9, 5, 9, 5),
+                    Margin = new Thickness(0, 0, 6, 6),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = device,
+                        FontSize = 12,
+                        Foreground = Palette.TextSecondary,
+                    },
+                });
+            }
+        }
+
+        DetailPendingBox.Visibility = hasPending ? Visibility.Visible : Visibility.Collapsed;
+        if (hasPending && pending is not null)
+        {
+            DetailPendingText.Text = pending.Token is null
+                ? "O eixo analógico desta função será removido ao aplicar (a linha input fica vazia). Nada foi gravado ainda."
+                : $"Será vinculado {pending.Token.DisplayWithSlot} a esta função ao aplicar. Nada foi gravado ainda.";
+        }
+
+        DetailExpressionText.Text = effective.Length == 0 ? "(vazia)" : effective;
+        DetailExpressionText.Foreground = hasPending ? Palette.Accent : Palette.TextSecondary;
+        DetailExpressionNote.Text = hasPending
+            ? "Prévia de como a linha input ficará depois de aplicar — o arquivo ainda não foi alterado."
+            : "Somente o eixo da linha input é alterado. As expressões mix (steering, aforward, abackward, clutch), as constantes de inversão e as zonas mortas continuam como estão.";
+
+        RenderAxisConflicts(inputName, token);
     }
 
     private static Border BuildTokenChip(PhysicalToken token, bool pending)
@@ -795,7 +1068,31 @@ public partial class MapperView : UserControl
         }
     }
 
-    private Border BuildConflictCard(PhysicalToken token, BindingConflict conflict)
+    private void RenderAxisConflicts(string inputName, PhysicalToken? token)
+    {
+        ConflictList.Children.Clear();
+        if (_load is not { IsValid: true } || _load.Document is null || token is null)
+        {
+            ConflictSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        IReadOnlyList<BindingConflict> conflicts = AxisConflicts.Find(_load.Document, inputName, token, _effectiveInputs);
+        if (conflicts.Count == 0)
+        {
+            ConflictSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        ConflictSectionLabel.Text = "EIXO EM USO POR OUTRA FUNÇÃO";
+        ConflictSection.Visibility = Visibility.Visible;
+        foreach (BindingConflict conflict in conflicts)
+        {
+            ConflictList.Children.Add(BuildConflictCard(token, conflict, isAxis: true));
+        }
+    }
+
+    private Border BuildConflictCard(PhysicalToken token, BindingConflict conflict, bool isAxis = false)
     {
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -822,7 +1119,9 @@ public partial class MapperView : UserControl
         {
             text.Children.Add(new TextBlock
             {
-                Text = "Expressão composta (memory(), modifier() ou conta): não pode ser alterada pelo mapeador. Ajuste-a manualmente no jogo.",
+                Text = isAxis
+                    ? "Expressão composta: não pode ser alterada pelo mapeador. Ajuste-a manualmente no jogo."
+                    : "Expressão composta (memory(), modifier() ou conta): não pode ser alterada pelo mapeador. Ajuste-a manualmente no jogo.",
                 FontSize = 11,
                 Foreground = Palette.Warning,
                 TextWrapping = TextWrapping.Wrap,
@@ -837,11 +1136,13 @@ public partial class MapperView : UserControl
         {
             var button = new Button
             {
-                Content = "Limpar botão",
+                Content = isAxis ? "Limpar eixo" : "Limpar botão",
                 Style = (Style)FindResource("SmallButtonStyle"),
                 Tag = conflict.ActionName,
                 VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = $"Remove o botão/POV físico de \"{conflict.DisplayName}\" (fica pendente até aplicar), liberando-o para a ação selecionada.",
+                ToolTip = isAxis
+                    ? $"Remove o eixo analógico de \"{conflict.DisplayName}\" (fica pendente até aplicar), liberando-o para a função selecionada."
+                    : $"Remove o botão/POV físico de \"{conflict.DisplayName}\" (fica pendente até aplicar), liberando-o para a ação selecionada.",
             };
             button.Click += ClearConflict_Click;
             Grid.SetColumn(button, 1);
@@ -880,14 +1181,26 @@ public partial class MapperView : UserControl
     private void UpdateCaptureUi()
     {
         bool valid = _load is { IsValid: true } && _selectedRow is not null && _rows.Contains(_selectedRow);
+        bool isAxisRow = valid && _selectedRow!.IsAxis;
         CaptureButton.IsEnabled = valid;
-        CaptureButton.Content = IsCapturing ? "Cancelar captura" : "Capturar botão ou POV";
+        CaptureButton.Content = IsCapturing
+            ? "Cancelar captura"
+            : isAxisRow ? "Capturar eixo" : "Capturar botão ou POV";
+        ClearButton.Content = isAxisRow ? "Limpar eixo" : "Limpar botão";
 
         bool canClear = false;
         if (valid)
         {
-            BindingExpressionInfo info = BindingExpression.Analyze(EffectiveFor(_selectedRow!.ActionName));
-            canClear = info.PhysicalTokens.Count > 0 || _pending.ContainsKey(_selectedRow.ActionName);
+            if (isAxisRow)
+            {
+                AxisBinding.TryParseToken(EffectiveInputFor(_selectedRow!.ActionName), out PhysicalToken? token);
+                canClear = token is not null || _pending.ContainsKey(_selectedRow.ActionName);
+            }
+            else
+            {
+                BindingExpressionInfo info = BindingExpression.Analyze(EffectiveFor(_selectedRow!.ActionName));
+                canClear = info.PhysicalTokens.Count > 0 || _pending.ContainsKey(_selectedRow.ActionName);
+            }
         }
 
         ClearButton.IsEnabled = valid && !IsCapturing && canClear;
@@ -899,13 +1212,23 @@ public partial class MapperView : UserControl
         else if (IsCapturing)
         {
             string names = _captureSession is null ? string.Empty : string.Join(", ", _captureSession.DeviceNames);
-            CaptureStatusText.Text = $"Capturando… Pressione o botão ou mova o POV no volante. Monitorando: {names}.";
+            CaptureStatusText.Text = isAxisRow
+                ? $"Capturando… Mova o volante ou pressione o acelerador, o freio ou a embreagem. Monitorando: {names}."
+                : $"Capturando… Pressione o botão ou mova o POV no volante. Monitorando: {names}.";
             CaptureStatusText.Foreground = Palette.Accent;
         }
         else if (_captureMessage is not null)
         {
             CaptureStatusText.Text = _captureMessage;
             CaptureStatusText.Foreground = Palette.TextPrimary;
+        }
+        else if (isAxisRow)
+        {
+            AxisBinding.TryParseToken(EffectiveInputFor(_selectedRow!.ActionName), out PhysicalToken? token);
+            CaptureStatusText.Text = token is null
+                ? "Esta função ainda não tem eixo analógico. Clique em Capturar eixo e mova o controle no volante ou nos pedais."
+                : "Clique em Capturar eixo e mova o novo controle no volante ou nos pedais, ou em Limpar eixo para deixar a linha input vazia.";
+            CaptureStatusText.Foreground = Palette.TextSecondary;
         }
         else
         {
@@ -1008,10 +1331,12 @@ public partial class MapperView : UserControl
         }
 
         StopCaptureCore();
+        bool hasPending = _pending.TryGetValue(action, out PendingEdit? removedEdit);
+        string displayName = hasPending && removedEdit is not null ? PendingDisplayName(removedEdit) : action;
         bool removed = _pending.Remove(action);
         _captureFeedback = null;
         _captureMessage = removed
-            ? $"Alteração pendente de {MappingCatalog.DisplayName(action)} descartada."
+            ? $"Alteração pendente de {displayName} descartada."
             : null;
         RefreshAfterPendingChange();
         UpdateCaptureUi();
@@ -1025,7 +1350,9 @@ public partial class MapperView : UserControl
         }
 
         StopCaptureCore();
-        string? error = SetPendingForAction(action, null);
+        bool isAxis = MappingAxisCatalog.Find(action) is not null;
+        string displayName = isAxis ? MappingAxisCatalog.DisplayName(action) : MappingCatalog.DisplayName(action);
+        string? error = isAxis ? SetPendingForAxis(action, null) : SetPendingForAction(action, null);
         if (error is not null)
         {
             _captureFeedback = error;
@@ -1035,8 +1362,12 @@ public partial class MapperView : UserControl
 
         bool nowCleared = _pending.TryGetValue(action, out PendingEdit? edit) && edit.Token is null;
         _captureMessage = nowCleared
-            ? $"O botão físico de {MappingCatalog.DisplayName(action)} foi removido (pendente). Clique em Aplicar mudanças para gravar."
-            : $"{MappingCatalog.DisplayName(action)} já não tinha botão físico para remover.";
+            ? isAxis
+                ? $"O eixo de {displayName} foi removido (pendente). Clique em Aplicar mudanças para gravar."
+                : $"O botão físico de {displayName} foi removido (pendente). Clique em Aplicar mudanças para gravar."
+            : isAxis
+                ? $"{displayName} já não tinha eixo analógico para remover."
+                : $"{displayName} já não tinha botão físico para remover.";
         _captureFeedback = null;
         UpdateCaptureUi();
     }
@@ -1085,7 +1416,7 @@ public partial class MapperView : UserControl
 
         if (token is not null && !token.IsBindable)
         {
-            return "O mapeador só vincula botões e POVs; eixos analógicos não podem ser capturados.";
+            return "Esta ação só aceita botões e POVs; eixos analógicos são vinculados às funções da categoria Volante e pedais.";
         }
 
         string newExpression;
@@ -1104,7 +1435,53 @@ public partial class MapperView : UserControl
         }
         else
         {
-            _pending[action] = new PendingEdit(action, token);
+            _pending[action] = new PendingEdit(action, false, token);
+        }
+
+        RefreshAfterPendingChange();
+        return null;
+    }
+
+    private string? SetPendingForAxis(string inputName, PhysicalToken? token)
+    {
+        if (_load is not { IsValid: true } || _load.Document is null)
+        {
+            return "Nenhum controls.sii válido está carregado.";
+        }
+
+        ControlsLine? line = _load.Document.Find("input", inputName);
+        if (line is null)
+        {
+            return $"A função de eixo '{MappingAxisCatalog.DisplayName(inputName)}' não existe no controls.sii deste perfil.";
+        }
+
+        if (!AxisBinding.TryParseToken(line.Expression, out _))
+        {
+            return $"A linha input de '{MappingAxisCatalog.DisplayName(inputName)}' usa uma expressão composta e não pode ser editada pelo mapeador.";
+        }
+
+        if (token is not null && token.Kind != PhysicalTokenKind.Axis)
+        {
+            return "Linhas input só aceitam eixos analógicos; botões e POVs são vinculados a ações.";
+        }
+
+        string newExpression;
+        try
+        {
+            newExpression = AxisBinding.SetToken(line.Expression, token);
+        }
+        catch (MappingValidationException ex)
+        {
+            return ex.Message;
+        }
+
+        if (string.Equals(newExpression, line.Expression, StringComparison.Ordinal))
+        {
+            _pending.Remove(inputName);
+        }
+        else
+        {
+            _pending[inputName] = new PendingEdit(inputName, true, token);
         }
 
         RefreshAfterPendingChange();
@@ -1119,8 +1496,9 @@ public partial class MapperView : UserControl
         }
 
         StopCaptureCore();
-        string action = _selectedRow.ActionName;
-        string? error = SetPendingForAction(action, null);
+        MapperActionRow row = _selectedRow;
+        string action = row.ActionName;
+        string? error = row.IsAxis ? SetPendingForAxis(action, null) : SetPendingForAction(action, null);
         if (error is not null)
         {
             _captureFeedback = error;
@@ -1128,9 +1506,19 @@ public partial class MapperView : UserControl
             return;
         }
 
-        _captureMessage = _pending.ContainsKey(action)
-            ? $"Botão/POV físico removido de {_selectedRow.Label} (pendente). Clique em Aplicar mudanças para gravar."
-            : $"{_selectedRow.Label} já não tinha botão/POV físico.";
+        if (row.IsAxis)
+        {
+            _captureMessage = _pending.ContainsKey(action)
+                ? $"Eixo analógico removido de {row.Label} (pendente). Clique em Aplicar mudanças para gravar."
+                : $"{row.Label} já não tinha eixo analógico.";
+        }
+        else
+        {
+            _captureMessage = _pending.ContainsKey(action)
+                ? $"Botão/POV físico removido de {row.Label} (pendente). Clique em Aplicar mudanças para gravar."
+                : $"{row.Label} já não tinha botão/POV físico.";
+        }
+
         _captureFeedback = null;
         UpdateCaptureUi();
     }
@@ -1147,7 +1535,7 @@ public partial class MapperView : UserControl
             Window.GetWindow(this),
             "Descartar alterações pendentes",
             _pending.Count == 1 ? "Descartar a alteração pendente?" : $"Descartar as {_pending.Count} alterações pendentes?",
-            "Os botões/POVs capturados e ainda não aplicados serão perdidos. O controls.sii do perfil não foi alterado.",
+            "Os vínculos capturados (botões/POVs e eixos) e ainda não aplicados serão perdidos. O controls.sii do perfil não foi alterado.",
             "Descartar",
             danger: true);
         if (!confirm)
@@ -1178,7 +1566,7 @@ public partial class MapperView : UserControl
         if (IsCapturing)
         {
             StopCaptureCore();
-            _captureMessage = "Captura cancelada. Nenhum botão foi alterado.";
+            _captureMessage = "Captura cancelada. Nenhum vínculo foi alterado.";
             _captureFeedback = null;
             UpdateCaptureUi();
             return;
@@ -1221,10 +1609,10 @@ public partial class MapperView : UserControl
         {
             string detail = session.Warnings.Count > 0
                 ? string.Join(" ", session.Warnings)
-                : "Nenhum volante/joystick com botões ou POV foi encontrado.";
+                : "Nenhum dispositivo com botões, POV ou eixos foi encontrado.";
             session.Dispose();
             _captureSession = null;
-            _captureFeedback = detail + " Conecte o volante, aguarde o Windows reconhecê-lo e clique em Atualizar na barra superior.";
+            _captureFeedback = detail + " Conecte o volante/pedais, aguarde o Windows reconhecê-lo e clique em Atualizar na barra superior.";
             UpdateCaptureUi();
             return;
         }
@@ -1281,11 +1669,52 @@ public partial class MapperView : UserControl
 
         foreach (CaptureSignal signal in signals)
         {
+            if (!SignalMatchesSelection(signal, out string? mismatchFeedback))
+            {
+                if (mismatchFeedback is not null && !string.Equals(_captureFeedback, mismatchFeedback, StringComparison.Ordinal))
+                {
+                    _captureFeedback = mismatchFeedback;
+                    UpdateCaptureUi();
+                }
+
+                continue;
+            }
+
             if (HandleSignal(signal))
             {
                 return;
             }
         }
+    }
+
+    /// <summary>Um eixo só é aceito quando a linha selecionada é de eixo; botões/POV só para ações mix.</summary>
+    private bool SignalMatchesSelection(CaptureSignal signal, out string? feedback)
+    {
+        feedback = null;
+        MapperActionRow? row = _selectedRow;
+        if (row is null)
+        {
+            return true;
+        }
+
+        if (row.IsAxis)
+        {
+            if (signal.Kind == CaptureSignalKind.Axis)
+            {
+                return true;
+            }
+
+            feedback = "Esta linha espera um eixo analógico. Mova o volante ou pressione o acelerador, o freio ou a embreagem (botões e POV são ignorados aqui).";
+            return false;
+        }
+
+        if (signal.Kind != CaptureSignalKind.Axis)
+        {
+            return true;
+        }
+
+        feedback = "Eixo analógico detectado, mas esta ação espera um botão ou POV. Para vincular um eixo, selecione Volante, Acelerador, Freio ou Embreagem.";
+        return false;
     }
 
     /// <summary>Trata um sinal novo; devolve true quando a captura deve terminar.</summary>
@@ -1308,10 +1737,19 @@ public partial class MapperView : UserControl
             return false;
         }
 
+        if (row.IsAxis != (signal.Kind == CaptureSignalKind.Axis))
+        {
+            StopCaptureCore();
+            _captureMessage = "A captura foi encerrada porque o tipo de vínculo selecionado mudou.";
+            _captureFeedback = null;
+            UpdateCaptureUi();
+            return true;
+        }
+
         CaptureResolution resolution = CaptureResolver.Resolve(signal.Device, _load.Document.Devices);
         if (!resolution.IsResolved || resolution.Slot is null)
         {
-            _captureFeedback = CaptureResolver.DescribeFailure(signal.Device, resolution) ?? "Não foi possível identificar o dispositivo do botão capturado.";
+            _captureFeedback = CaptureResolver.DescribeFailure(signal.Device, resolution) ?? "Não foi possível identificar o dispositivo do controle capturado.";
             UpdateCaptureUi();
             return false;
         }
@@ -1319,24 +1757,40 @@ public partial class MapperView : UserControl
         PhysicalToken token;
         try
         {
-            token = signal.Kind == CaptureSignalKind.Button
-                ? PhysicalToken.Button(resolution.Slot, signal.Number)
-                : PhysicalToken.PointOfView(resolution.Slot, signal.Number, signal.Direction ?? string.Empty);
+            token = signal.Kind switch
+            {
+                CaptureSignalKind.Button => PhysicalToken.Button(resolution.Slot, signal.Number),
+                CaptureSignalKind.PointOfView => PhysicalToken.PointOfView(resolution.Slot, signal.Number, signal.Direction ?? string.Empty),
+                CaptureSignalKind.Axis => PhysicalToken.Axis(resolution.Slot, signal.AxisCode ?? throw new ArgumentException("Código do eixo ausente.")),
+                _ => throw new ArgumentOutOfRangeException(nameof(signal)),
+            };
         }
         catch (Exception ex) when (ex is ArgumentException or ArgumentOutOfRangeException)
         {
-            _captureFeedback = $"O botão/POV capturado não pôde ser convertido em vínculo: {ex.Message}";
+            _captureFeedback = $"O controle capturado não pôde ser convertido em vínculo: {ex.Message}";
             UpdateCaptureUi();
             return false;
         }
 
         string action = row.ActionName;
         string label = row.Label;
-        bool sameAsOriginal = string.Equals(OriginalExpression(action), BindingExpression.SetPhysicalToken(OriginalExpression(action), token), StringComparison.Ordinal);
+        bool isAxis = row.IsAxis;
+        bool sameAsOriginal;
+        try
+        {
+            sameAsOriginal = isAxis
+                ? string.Equals(AxisBinding.SetToken(OriginalInputExpression(action), token), OriginalInputExpression(action), StringComparison.Ordinal)
+                : string.Equals(OriginalExpression(action), BindingExpression.SetPhysicalToken(OriginalExpression(action), token), StringComparison.Ordinal);
+        }
+        catch (MappingValidationException)
+        {
+            sameAsOriginal = false;
+        }
+
         bool wasPending = _pending.ContainsKey(action);
 
         StopCaptureCore();
-        string? error = SetPendingForAction(action, token);
+        string? error = isAxis ? SetPendingForAxis(action, token) : SetPendingForAction(action, token);
         if (error is not null)
         {
             _captureMessage = null;
@@ -1345,14 +1799,15 @@ public partial class MapperView : UserControl
             return true;
         }
 
+        string what = isAxis ? "eixo" : "botão/POV";
         _captureFeedback = null;
         _captureMessage = _pending.ContainsKey(action)
             ? $"Capturado: {token.DisplayWithSlot} vinculado a {label}. Clique em Aplicar mudanças para gravar."
             : sameAsOriginal
-                ? $"O {token.DisplayWithSlot} já é o botão/POV de {label}. Nenhuma alteração pendente."
+                ? $"O {token.DisplayWithSlot} já é o {what} de {label}. Nenhuma alteração pendente."
                 : wasPending
                     ? $"O vínculo de {label} voltou ao original. Nenhuma alteração pendente."
-                    : $"O {token.DisplayWithSlot} já é o botão/POV de {label}. Nenhuma alteração pendente.";
+                    : $"O {token.DisplayWithSlot} já é o {what} de {label}. Nenhuma alteração pendente.";
         UpdateCaptureUi();
         return true;
     }
@@ -1393,14 +1848,15 @@ public partial class MapperView : UserControl
 
         Ets2Profile target = _load.Profile;
         string expectedHash = _load.Sha256 ?? string.Empty;
-        List<BindingEdit> edits = _pending.Values.Select(p => new BindingEdit(p.ActionName, p.Token)).ToList();
+        List<BindingEdit> edits = _pending.Values.Where(p => !p.IsAxis).Select(p => new BindingEdit(p.ActionName, p.Token)).ToList();
+        List<AxisEdit> axisEdits = _pending.Values.Where(p => p.IsAxis).Select(p => new AxisEdit(p.ActionName, p.Token)).ToList();
 
         ControlsEditPlan BuildPlan()
         {
             DeviceScanResult scan = _deviceProvider.Scan();
             _devices = scan.Devices;
             _deviceError = scan.Error;
-            return _planner.BuildPlan(target, expectedHash, edits, _devices, IsGameRunningNow(), _deviceError);
+            return _planner.BuildPlan(target, expectedHash, edits, _devices, IsGameRunningNow(), _deviceError, axisEdits);
         }
 
         ControlsEditPlan initialPlan;
@@ -1443,8 +1899,9 @@ public partial class MapperView : UserControl
             return;
         }
 
-        // Cancelada: as pendências continuam; só atualiza o estado do jogo.
+        // Cancelada: as pendências continuam; só atualiza o estado do jogo e os dispositivos.
         SetGameRunning(IsGameRunningNow());
+        RefreshAllRows();
         RenderAll();
     }
 
@@ -1488,10 +1945,15 @@ public partial class MapperView : UserControl
     {
         ControlsEditPlan plan = result.Plan;
         var details = new List<string>();
-        details.Add("Bindings alterados:");
+        details.Add("Vínculos alterados:");
         foreach (BindingChange change in plan.ChangedBindings)
         {
             details.Add($"  • {change.Label} ({change.Action}): {change.Summary}");
+        }
+
+        foreach (AxisChange change in plan.ChangedAxisBindings)
+        {
+            details.Add($"  • {change.Label} ({change.InputName}) [eixo]: {change.Summary}");
         }
 
         List<DeviceRemapStatus> updated = plan.UpdatedGuids.ToList();
@@ -1521,12 +1983,12 @@ public partial class MapperView : UserControl
         }
 
         details.Add(string.Empty);
-        details.Add("Abra o ETS2 e confira Opções → Controles. Para levar estes botões para perfis novos, use \"Atualizar preset existente…\" ou \"Salvar como novo preset\".");
+        details.Add("Abra o ETS2 e confira Opções → Controles. Para levar estes vínculos para perfis novos, use \"Atualizar preset existente…\" ou \"Salvar como novo preset\".");
 
         int count = plan.ChangedBindingsCount;
         MessageDialog.Info(
             Window.GetWindow(this),
-            "Botões atualizados",
+            "Controles atualizados",
             count == 1
                 ? $"1 vínculo do controls.sii de \"{plan.Target.Name}\" foi atualizado."
                 : $"{count} vínculos do controls.sii de \"{plan.Target.Name}\" foram atualizados.",
@@ -1599,7 +2061,7 @@ public partial class MapperView : UserControl
                              (preset.DrivingSettings.Count > 0 ? $" e {preset.DrivingSettings.Count} ajustes de condução." : ".");
             string body = result.Warnings.Count > 0
                 ? "Avisos:\n- " + string.Join("\n- ", result.Warnings)
-                : "O preset guarda o controls.sii atual do perfil, já com os botões/POVs aplicados. Use-o para configurar perfis novos na aba Controles.";
+                : "O preset guarda o controls.sii atual do perfil, já com os botões/POVs e eixos aplicados. Use-o para configurar perfis novos na aba Controles.";
             MessageDialog.Info(Window.GetWindow(this), "Preset salvo", message, body);
         }
         catch (GameRunningException)
@@ -1661,7 +2123,7 @@ public partial class MapperView : UserControl
                              $"v{updated.ControlsVersion} ({updated.ControlsLineCount} linhas).";
             var body = new List<string>
             {
-                "As próximas aplicações deste preset em perfis novos já incluem estes botões/POVs.",
+                "As próximas aplicações deste preset em perfis novos já incluem estes botões/POVs e eixos.",
             };
             if (result.Warnings.Count > 0)
             {

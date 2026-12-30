@@ -9,7 +9,18 @@ public sealed record BindingConflict(
     string Expression,
     bool Editable)
 {
-    public string DisplayName => MappingCatalog.DisplayName(ActionName);
+    public string DisplayName
+    {
+        get
+        {
+            if (MappingCatalog.Find(ActionName) is not null)
+            {
+                return MappingCatalog.DisplayName(ActionName);
+            }
+
+            return MappingAxisCatalog.Find(ActionName) is not null ? MappingAxisCatalog.DisplayName(ActionName) : ActionName;
+        }
+    }
 
     /// <summary>Rótulo curto para botões ("Limpar botão de Buzina").</summary>
     public string ShortLabel => string.IsNullOrWhiteSpace(Label) || string.Equals(Label, ActionName, StringComparison.Ordinal)
@@ -60,6 +71,59 @@ public static class BindingConflicts
                 MappingCatalog.GetLabel(line.Name) ?? line.Name,
                 expression,
                 info.IsEditable));
+        }
+
+        return result;
+    }
+}
+
+/// <summary>
+/// Encontra conflitos de um eixo físico: outras linhas "input" do controls.sii que apontam para o mesmo eixo.
+/// Aceita as expressões efetivas (com edições pendentes) para que limpar outra função resolva o conflito na hora.
+/// </summary>
+public static class AxisConflicts
+{
+    public static IReadOnlyList<BindingConflict> Find(
+        ControlsDocument document,
+        string inputName,
+        PhysicalToken token,
+        IReadOnlyDictionary<string, string>? effectiveInputs = null)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(token);
+
+        var result = new List<BindingConflict>();
+        if (token.Kind != PhysicalTokenKind.Axis)
+        {
+            return result;
+        }
+
+        foreach (ControlsLine line in document.Lines)
+        {
+            if (!string.Equals(line.Kind, "input", StringComparison.Ordinal)
+                || string.Equals(line.Name, inputName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string expression = line.Expression;
+            if (effectiveInputs is not null
+                && effectiveInputs.TryGetValue(line.Name, out string? effective)
+                && effective is not null)
+            {
+                expression = effective;
+            }
+
+            if (!AxisBinding.TryParseToken(expression, out PhysicalToken? axis) || axis != token)
+            {
+                continue;
+            }
+
+            result.Add(new BindingConflict(
+                line.Name,
+                MappingAxisCatalog.GetLabel(line.Name) ?? line.Name,
+                expression,
+                true));
         }
 
         return result;
